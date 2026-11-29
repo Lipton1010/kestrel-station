@@ -1,0 +1,20 @@
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# Local builds, release staging, and development records
+/.release-*/
+/Kestrel Station/
+/src/bin/
+/src/obj/
+/verification/
+/.ignore
+/STORY.md
+/T3_COUNCIL_PROMPT.md
+/art-source/*-r1*
+/art-source/*-r4*
+/art-source/r1/
+/art-source/r4/
+/art-source/art-provenance.json
+/art-source/audio/*.json
+/art-source/audio/score-notes.md
+/tutor-source/
