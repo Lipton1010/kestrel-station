@@ -10,7 +10,7 @@ internal sealed record GraderContract(string ExerciseId, string Title, string St
     TaskContractKind Kind, StationCase[] Cases, bool RequireNotOperator = false, string RequireVariableName = "", bool RequireBoolType = false)
 {
     internal static GraderContract Relay(string id, string title, string goal, string name) => new(id, title, goal,
-        $"Use not with {name} and print the Boolean (bool) result. Tested under both {name} = True (expect False) and {name} = False (expect True).",
+        $"Use not with {name} and print the resulting Boolean (bool). Tested automatically under both {name} = True and {name} = False.",
         TaskContractKind.RequiresTechniqueAndType, [new($"{name} = True", "False", true), new($"{name} = False", "True", false)], true, name, true);
 }
 internal sealed record StateReading(string Label, string Expected, string Actual, bool Passed);
@@ -66,14 +66,15 @@ try:
         receipt['Technique'] = not name or reads(tree)
     if name and state is not None:
         scope[name] = state
-        first = tree.body[0] if tree.body else None
-        if (isinstance(first, ast.Assign) and len(first.targets) == 1 and isinstance(first.targets[0], ast.Name)
-                and first.targets[0].id == name and isinstance(first.value, ast.Constant) and type(first.value.value) is bool):
-            first.value.value = state
+        for stmt in tree.body:
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
+            if any(isinstance(target, ast.Name) and target.id == name for target in targets):
+                stmt.value = ast.copy_location(ast.Constant(state), stmt)
     exec(compile(tree, filename, 'exec'), scope)
     receipt['Bool'] = bool(types) and all(types)
 except BaseException as e:
     tb = e.__traceback__.tb_next
+    if isinstance(e, SyntaxError): tb = None
     frames = traceback.extract_tb(tb)
     line = next((f.lineno for f in reversed(frames) if f.filename == filename), None)
     receipt.update(ErrorType=type(e).__name__, Message=str(e), Line=getattr(e,'lineno',None) or line,
@@ -86,7 +87,7 @@ original_print(marker + json.dumps(receipt), file=sys.stderr)
         List<StateReading> readings = [];
         GradeOutcome IncompleteRun() => new(GradeOutcomeKind.CheckerFailure, Incomplete, readings);
         if (InjectFailureForTest || Environment.GetEnvironmentVariable("KESTREL_SIMULATE_CHECKER_FAILURE") == "1") return IncompleteRun();
-        string problem = "", expected = string.Join(", ", contract.Cases.Select(c => $"{c.Label} → {c.Expected}"));
+        string requirement = "", problem = "", expected = string.Join(", ", contract.Cases.Select(c => $"{c.Label} → {c.Expected}"));
         GradeOutcome? error = null;
         foreach (var test in contract.Cases)
         {
@@ -94,10 +95,15 @@ original_print(marker + json.dumps(receipt), file=sys.stderr)
             string header = $"source64 = '{Convert.ToBase64String(Encoding.UTF8.GetBytes(source))}'\n" +
                 $"name = {JsonSerializer.Serialize(contract.RequireVariableName)}\nstate = {test.Input?.ToString() ?? "None"}\n" +
                 $"need_not = {contract.RequireNotOperator}\nmarker = '{marker}'\n";
-            var running = runner.RunAsync(header + Harness, _ => { });
+            var running = runner.RunAsync(header + Harness, _ => { }, closeInput: true);
             RunResult run;
             try { run = await running.WaitAsync(TimeSpan.FromSeconds(8)); }
-            catch (TimeoutException) { runner.Stop(); await running; return IncompleteRun(); }
+            catch (TimeoutException)
+            {
+                runner.Stop();
+                await running;
+                return new(GradeOutcomeKind.PythonError, "Your program did not finish within 8 seconds — check for a loop that never ends or an input() call the checker cannot answer.", readings, "TimeoutError", "Execution timed out after 8 seconds");
+            }
             int start = run.Error.LastIndexOf(marker, StringComparison.Ordinal);
             if (!run.Success || start < 0) return IncompleteRun();
             Receipt? receipt;
@@ -107,8 +113,8 @@ original_print(marker + json.dumps(receipt), file=sys.stderr)
             string actual = run.Output.ReplaceLineEndings("\n").TrimEnd('\n');
             if (receipt.ErrorType.Length != 0)
             {
-                string hint = receipt.ErrorType == "NameError" && receipt.Message is "name 'false' is not defined" or "name 'true' is not defined"
-                    ? CaseHint(receipt.Message.Contains("'false'") ? "false" : "true") : RadioDesk.ExplainPythonError(receipt.Trace);
+                string hint = receipt.ErrorType == "EOFError" ? "The checker cannot answer input(). Use the supplied station reading instead."
+                    : RadioDesk.ExplainPythonError(receipt.Trace);
                 readings.Add(new(test.Label, test.Expected, receipt.ErrorType, false));
                 error ??= new(GradeOutcomeKind.PythonError, hint, readings, receipt.ErrorType, receipt.Message, receipt.Line, receipt.Trace, actual, expected);
                 continue;
@@ -118,11 +124,12 @@ original_print(marker + json.dumps(receipt), file=sys.stderr)
             bool type = contract.Kind is not (TaskContractKind.RequiresType or TaskContractKind.RequiresTechniqueAndType) || !contract.RequireBoolType || receipt.Bool;
             readings.Add(new(test.Label, test.Expected, actual, matches && technique && type));
             if (!matches) problem += $"Under {test.Label}, expected {test.Expected}; received {actual}. ";
-            else if ((!type || !technique) && !problem.Contains("text matched"))
-                problem += "The output text matched. " + (!type ? "Print the Boolean value itself. " : "") +
+            else if ((!type || !technique) && requirement.Length == 0)
+                requirement = "The output text matched. " + (!type ? "Print the Boolean value itself. " : "") +
                     (!technique ? contract.StatedRequirement + " " : "");
         }
         if (error != null) return error;
+        if (problem.Length == 0) problem = requirement;
         if (contract.Cases.Length > 1 && readings.Any(r => r.Actual != r.Expected))
             problem += $"Read {contract.RequireVariableName} each time so the result changes with the station input.";
         return new(problem.Length == 0 ? GradeOutcomeKind.Passed : GradeOutcomeKind.RequirementNotMet,

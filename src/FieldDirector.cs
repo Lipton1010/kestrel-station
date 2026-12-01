@@ -223,7 +223,7 @@ internal sealed class FieldDirector
             var card = new DirectorCard("first-failure", ImmediateFirstFailHint(c));
             return ChooseAsync(c, [card], card.Text, card, token);
         }
-        if (token.IsCancellationRequested || unsolicited && (c.QuietMode || c.MasteryStreak >= 2))
+        if (token.IsCancellationRequested || unsolicited && (!c.IsFirstFailure && c.DifficultyMode == "Medium" || c.QuietMode || c.MasteryStreak >= 2))
             return Task.FromResult(new DirectorReply(c.SceneKey, c.TurnVersion, null, null, [],
                 new FieldSelection(0, null, "", 0, false, false, token.IsCancellationRequested, null)));
         var observed = Observe(c);
@@ -254,20 +254,21 @@ internal sealed class FieldDirector
         var task = TaskCard(c.SceneKey).At(2);
         var observation = Observe(c).At(2);
         bool Is(string pattern) => Regex.IsMatch(question, pattern, RegexOptions.IgnoreCase);
-        string? concept = Is(@"\bnot\b.*\b(mutate|change|overwrite|reassign|store|modify)\b") ?
+        bool pythonNot = Is(@"`not`|\bnot\s+(?:True|False|[a-z]+_[a-z0-9_]+)\b|\bnegat(?:e|ion)\b|\bflip(?:ping)?\b.*\bbool");
+        string? concept = pythonNot && Is(@"\b(mutate|change|overwrite|reassign|store|modify)\b") ?
             "Good connection. With storm_watch = True, not storm_watch computes False. The name storm_watch still holds True until you assign another value." :
-            Is(@"\b(not|false|true)\b.*\b(variable|name|assign|directly|itself)\b|\b(need|require|assign|declare)\b.*\bvariable\b.*\b(not|false|true)\b") ?
+            (pythonNot || Is(@"\b(true|false)\b")) && Is(@"\b(not|false|true)\b.*\b(variable|name|assign|directly|itself)\b|\b(need|require|assign|declare)\b.*\bvariable\b.*\b(not|false|true)\b") ?
             "Yes, you can use the built-in Booleans directly. print(not True) works, as does print(not (5 > 3)). A variable like wind_clear = True lets you reuse a reading." :
-            Is(@"\b(if|condition|truthiness)\b.*\b(variable|false|string)\b|\b(variable|false|string)\b.*\b(if|condition|truthiness)\b|""False"".*\bFalse\b") ?
+            Is(@"\b(if|conditions?|truthiness)\b.*\b(variables?|booleans?|false|strings?)\b|\b(variables?|booleans?|false|strings?)\b.*\b(if|conditions?|truthiness)\b|""False"".*\bFalse\b") ?
             "That connects values to decisions. With lamp_lit = \"False\", an if condition runs because the string has characters. With lamp_lit = False, it skips that branch." :
-            Is(@"\b(print|variable)\b.*\b(arithmetic|expression|add|subtract|math)\b|\b(arithmetic|expression)\b.*\bprint\b") ?
+            Is(@"\b(print|variables?)\b.*\b(arithmetic|expression|add|subtract|math)\b|\b(arithmetic|expression)\b.*\bprint\b") ?
             "Yes. print(reading + 1) computes and prints a new result while reading keeps its stored value." : null;
         if (concept != null)
         {
             var card = new DirectorCard("concept", concept + " Back at this desk: " + task.Text);
             return ChooseAsync(c, [card], question, card, token);
         }
-        bool guidance = Is(@"^\s*(?:(?:i['’]m|i am) stuck[,.! ]*)?(?:what(?:['’]s| is)? next|what (?:should|do|can) i (?:do|try|change)(?: next| now)?|what does the station want|which (?:choice|option) (?:is (?:the )?right(?: one)?|should i (?:pick|choose))|i don['’]t understand what this decision is asking me|how (?:should|do|can) i compare (?:the|this) evidence)\s*[?!.]*\s*$")
+        bool guidance = Is(@"^\s*(?:(?:i['’]m|i am|i)\s+)?(?:not sure(?: what to change)?|what to change|not working|don[’']t know)\s*[?!.]*\s*$") || Is(@"^\s*(?:(?:i['’]m|i am) stuck[,.! ]*)?(?:what(?:['’]s| is)? next|what (?:should|do|can) i (?:do|try|change)(?: next| now)?|what does the station want|which (?:choice|option) (?:is (?:the )?right(?: one)?|should i (?:pick|choose))|i don['’]t understand what this decision is asking me|how (?:should|do|can) i compare (?:the|this) evidence)\s*[?!.]*\s*$")
             || Is(@"^\s*(?:i['’]m|i am) stuck[.! ]*$");
         bool whyQuestion = c.SceneKey is "radio.contact" or "radio.date" &&
             Is(@"\bwhy\b[^?]*(?:closed station|station[^?]*answer|station[^?]*reply)");
@@ -288,7 +289,7 @@ internal sealed class FieldDirector
         var ranked = FieldReference.Prepare(sources.Select(card => card.Text).ToArray(), question).Cards
             .Select(passage => sources.First(card => card.Text == passage));
         var cards = priorities.Concat(ranked).DistinctBy(card => card.Text).Take(8).ToArray();
-        return ChooseAsync(c, cards, query, guidance ? task : whyQuestion ? why : null, token);
+        return ChooseAsync(c, guidance ? [task] : cards, query, guidance ? task : whyQuestion ? why : null, token);
     }
 
     internal static string MissingFor(string scene) => scene switch

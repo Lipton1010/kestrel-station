@@ -2,7 +2,7 @@ namespace Kestrel;
 
 internal sealed class RelayDesk : Form
 {
-    internal static readonly GraderContract Relay = GraderContract.Relay("relay.not-test", "Relay not test", "Report whether the relay bypass is offline from relay_on.", "relay_on");
+    internal static readonly GraderContract Relay = GraderContract.Relay("relay.not-test", "Relay not test", "Report whether the relay is offline from relay_on.", "relay_on");
     internal static readonly GraderContract Copper = GraderContract.Relay("relay.transfer", "Copper-line carrier interlock", "Bring the Auxiliary Relay Monitor online by checking whether the ridge copper line is clear to listen from line_locked.", "line_locked");
     internal static readonly GraderContract Drum = GraderContract.Relay("relay.drum", "Fresh check · Test drum", "Report whether the test drum is open to inspection.", "drum_sealed");
     internal const string Choice = "relay.bool-choice";
@@ -66,11 +66,22 @@ internal sealed class RelayDesk : Form
             int points = Math.Clamp((int)Math.Round(Math.Min(layout.ClientSize.Width / 1280.0, layout.ClientSize.Height / 720.0) * 11), 10, 25);
             if (!faces.TryGetValue(points, out var face)) faces[points] = face = new Font("Segoe UI", points);
             Font = face;
-            if (editor is { IsDisposed: false }) editor.Height = Font.Height * 6;
+            if (editor is { IsDisposed: false })
+            {
+                if (editor.Font.Size != points) editor.Font = EditorFont(points);
+                editor.Height = Font.Height * 6;
+            }
         }
         layout.ClientSizeChanged += (_, _) => Fit();
-        Disposed += (_, _) => { foreach (var face in faces.Values) face.Dispose(); };
+        Disposed += (_, _) => { foreach (var face in faces.Values.Concat(editorFonts.Values)) face.Dispose(); };
         Render();
+    }
+
+    private readonly Dictionary<float, Font> editorFonts = [];
+    private Font EditorFont(float size)
+    {
+        if (!editorFonts.TryGetValue(size, out var font)) editorFonts[size] = font = new Font("Consolas", size);
+        return font;
     }
 
     private static TableLayoutPanel Stack() => new() { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, GrowStyle = TableLayoutPanelGrowStyle.AddRows, Padding = new Padding(8) };
@@ -105,7 +116,7 @@ internal sealed class RelayDesk : Form
         else if (map.DialogResult == DialogResult.OK) notebook();
     }
     internal static string Starter(GraderContract c, string mode) => c.RequireVariableName + " = True\n" +
-        (c == Relay && mode == "Guided" ? "# Print whether the relay bypass is offline using not\n" : "");
+        (c == Relay && mode == "Guided" ? "# Print whether the relay is offline using not\n" : "");
     private void ToggleMode()
     {
         if (busy) return;
@@ -140,7 +151,7 @@ internal sealed class RelayDesk : Form
             left.Controls.Add(Caption("SKILL MASTERED\nBooleans, Case Sensitivity & not"));
             left.Controls.Add(Caption("Use True and False for yes/no decisions. not flips a truth value without changing the stored value."));
             left.Controls.Add(Caption($"Current streak: {state.CurrentStreak}   ·   First-try streak: {state.FirstTryStreak}"));
-            right.Controls.Add(Caption("Auxiliary Relay Monitor · ONLINE\n\n" + RadioState.RelayClue));
+            right.Controls.Add(Caption(RadioState.RelayClue));
             right.Controls.Add(Button("Return to station desk", Close));
             right.Controls.Add(Button("Open Skill Map", Map));
             right.Controls.Add(Button("Practice again (keeps progress)", () => Go(1)));
@@ -161,7 +172,9 @@ internal sealed class RelayDesk : Form
             right.Controls.Add(Button(answer, () =>
             {
                 bool correct = answer.StartsWith("Only the string");
-                why.Text = (correct ? "Correct. " : "Try again. ") + "The text looks identical in print. A nonempty string runs the if branch; the Boolean False skips it.";
+                why.Text = correct ? "Correct. A nonempty string runs the branch. Boolean False skips it." :
+                    answer == "Both values" ? "Matching printed text does not give two values the same type. Consider the quotation marks." :
+                    "Boolean False skips an if branch. Think about how Python tests a string.";
                 if (correct)
                 {
                     state.RelayChoiceAnswered = true;
@@ -200,20 +213,19 @@ internal sealed class RelayDesk : Form
         void Readout() => readout.Text = string.Join("\n\n", c.Cases.Select((test, i) =>
         {
             var row = last?.Readings.ElementAtOrDefault(i);
-            string physical = c != Relay ? "" : i == 0 ? " · relay energized" : " · bypass engaged";
-            return $"{test.Label}{physical}\nExpected {test.Expected}   ·   " + (row == null ? "Awaiting test" :
+            if (c == Relay)
+                return (i == 0 ? "State A: relay_on = True  (relay energized) → offline: False" : "State B: relay_on = False (relay dropped)   → offline: True") +
+                    (last?.Kind != GradeOutcomeKind.Passed ? "" : i == 0 ? "  [ONLINE · OFFLINE LAMP DARK]" : "   [OFFLINE LAMP LIT]");
+            return $"{test.Label}\nExpected {test.Expected}   ·   " + (row == null ? "Awaiting test" :
                 $"{(row.Passed ? "✓ Passed" : "✗ Check")}   ·   Received {row.Actual}");
         }));
         Readout();
         left.Controls.Add(readout);
         var hint = Caption("Look at the name holding the reading. Which operator computes its opposite?");
         hint.Visible = false;
-        if (beat == 2)
-        {
-            left.Controls.Add(Button("Extra help", () => { hint.Visible = !hint.Visible; if (hint.Visible) Help(); }));
-            left.Controls.Add(hint);
-        }
-        editor = new DeskTextBox { Multiline = true, AcceptsReturn = true, AcceptsTab = true, WordWrap = false, ScrollBars = ScrollBars.Both,
+        left.Controls.Add(Button("Extra help", () => { hint.Visible = !hint.Visible; if (hint.Visible) Help(); }));
+        left.Controls.Add(hint);
+        editor = new DeskTextBox { Font = EditorFont(Font.Size), Multiline = true, AcceptsReturn = true, AcceptsTab = true, WordWrap = false, ScrollBars = ScrollBars.Both,
             Dock = DockStyle.Top, Height = Font.Height * 6, BackColor = BackColor, ForeColor = ForeColor, AccessibleName = "Python draft",
             Text = state.RelayDrafts.GetValueOrDefault(Exercise, Starter(c, state.DifficultyMode)).ReplaceLineEndings(Environment.NewLine) };
         FieldTheme.UseDarkScrollBar(editor);
@@ -266,9 +278,7 @@ internal sealed class RelayDesk : Form
                     state.RecordExerciseFailure(Exercise, grade.Kind);
                     _ = tutor.ShowFirstFailureAsync(grade.PlainEnglishNudge);
                 }
-                feedback.Text = grade.Kind == GradeOutcomeKind.PythonError ?
-                    $"Line {grade.LearnerLine} · {grade.ErrorType}: {grade.ErrorMessage}\n{grade.PlainEnglishNudge}" :
-                    passed && beat == 3 ? "✓ Relay Monitor Online\n" + RadioState.RelayClue : grade.PlainEnglishNudge;
+                feedback.Text = passed && beat == 3 ? "✓ Relay Monitor Online\n" + RadioState.RelayClue : grade.PlainEnglishNudge;
                 trace.Visible = false;
                 trace.Text = grade.Traceback.ReplaceLineEndings(Environment.NewLine);
                 details.Visible = trace.TextLength > 0;
@@ -308,7 +318,10 @@ internal sealed class RelayDesk : Form
         right.Controls.Add(Caption("breaker_closed = True\nPredict not breaker_closed. The stored breaker reading stays True."));
         var feedback = Caption("");
         right.Controls.Add(Button("True", () => feedback.Text = "Try again. The opposite of True is False."));
-        right.Controls.Add(Button("False", () => { breaker = false; mode.Enabled = true; Render(); }));
+        var next = Button("Continue to fresh check", () => { breaker = false; mode.Enabled = true; Render(); });
+        next.Enabled = false;
+        right.Controls.Add(Button("False", () => { feedback.Text = "Correct. not reads True and produces its opposite, False. It does not assign a new value to breaker_closed."; next.Enabled = true; }));
+        right.Controls.Add(next);
         right.Controls.Add(feedback);
     }
     internal static void Highlight(TextBox box, int? line)

@@ -46,7 +46,7 @@ internal sealed class FieldDeskPanel : TableLayoutPanel
         heading = new Label { Text = "FIELD DESK · LOCAL TUTOR", AutoSize = true,
             ForeColor = Color.FromArgb(204, 176, 111), Margin = new Padding(0, 5, 8, 0) };
         header.Controls.Add(heading);
-        mode = Button("Guided", () => { toggleQuiet(); InvalidateTurn(); Sync(); });
+        mode = Button("Auto", () => { toggleQuiet(); InvalidateTurn(); Sync(); });
         mode.AccessibleDescription = "Switch between guided and quiet modes.";
         cancel = Button("Cancel", InvalidateTurn);
         cancel.AccessibleName = "Cancel tutor request";
@@ -92,7 +92,7 @@ internal sealed class FieldDeskPanel : TableLayoutPanel
             sceneKey = current.SceneKey;
             InvalidateTurn();
         }
-        mode.Text = current.QuietMode ? "Quiet" : "Guided";
+        mode.Text = current.QuietMode ? "Quiet" : "Auto";
     }
 
     internal void InvalidateTurn()
@@ -110,7 +110,7 @@ internal sealed class FieldDeskPanel : TableLayoutPanel
     internal Task CoachAsync(int tier, bool unsolicited = false)
     {
         var current = context(tier, turnVersion);
-        if (unsolicited && (current.QuietMode || current.MasteryStreak >= 2)) return Task.CompletedTask;
+        if (unsolicited && !current.IsFirstFailure && (current.DifficultyMode == "Medium" || current.QuietMode || current.MasteryStreak >= 2)) return Task.CompletedTask;
         if (!unsolicited) recordHelp(tier);
         return RequestAsync(tier, (c, token) => director.CoachAsync(c, token, unsolicited));
     }
@@ -121,9 +121,12 @@ internal sealed class FieldDeskPanel : TableLayoutPanel
         var snapshot = context(1, turnVersion);
         string hint = immediateHint ?? FieldDirector.ImmediateFirstFailHint(snapshot);
         SetResponse(hint);
-        if (!snapshot.IsFirstFailure || snapshot.QuietMode || !LocalTutor.IsWarm) return Task.CompletedTask;
+        if (!CanConfirmFailure(snapshot) || !LocalTutor.IsWarm) return Task.CompletedTask;
         return ConfirmAsync(snapshot, hint);
     }
+
+    internal static bool CanConfirmFailure(DirectorContext snapshot) =>
+        snapshot.IsFirstFailure && !snapshot.QuietMode && snapshot.OutcomeKind != GradeOutcomeKind.CheckerFailure;
 
     private async Task ConfirmAsync(DirectorContext snapshot, string hint)
     {

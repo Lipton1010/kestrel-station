@@ -21,7 +21,7 @@ public sealed class RadioRunner : IDisposable
     private bool stopped;
     private bool disposed;
 
-    public async Task<RunResult> RunAsync(string source, Action<string> stdoutChunk)
+    public async Task<RunResult> RunAsync(string source, Action<string> stdoutChunk, bool closeInput = false)
     {
         string python = Path.Combine(AppContext.BaseDirectory, "python", "python.exe");
         string script = Path.Combine(Path.GetTempPath(), $"kestrel-{Guid.NewGuid():N}.py");
@@ -63,6 +63,7 @@ public sealed class RadioRunner : IDisposable
                 }
 
                 process.Start();
+                if (closeInput) process.StandardInput.Close();
                 activeProcess = process;
                 pendingInput = Task.CompletedTask;
                 stopped = false;

@@ -58,8 +58,10 @@ internal static class FieldDeskCheck
             new("lowercase boolean", "relay.not-test", "boolean-case", "print(false)", ExpectedText: "Python is case-sensitive"),
             new("first failed second state", "relay.not-test", "first-failure", "print(False)", ExpectedText: "relay_on = False"),
             new("two relay states", "relay.not-test", "relay", Question: "What should I try next?"),
-            new("direct Boolean expression", "relay.not-test", "concept", Question: "Does not need a prior variable?", ExpectedText: "print(not True)"),
+            new("direct Boolean expression", "relay.not-test", "concept", Question: "Does `not True` need a prior variable?", ExpectedText: "print(not True)"),
             new("negation and assignment", "relay.not-test", "concept", Question: "Does not relay_on change the variable?", ExpectedText: "still holds True"),
+            new("combine variables", op, "concept", Question: "Can I combine variables with if?", ExpectedText: "lamp_lit"),
+            new("ordinary confusion", op, "operator", Question: "I'm not sure what to change"),
             new("truthy string", "relay.transfer", "concept", Question: "How does a string behave in an if condition?", ExpectedText: "lamp_lit"),
             new("printing arithmetic", "relay.not-test", "concept", Question: "Can I print an arithmetic expression?", ExpectedText: "reading + 1"),
             new("unterminated string", contact, "syntax", "print(\"Kestrel, do you read?)"),
@@ -173,7 +175,7 @@ internal static class FieldDeskCheck
             FallbackPass = fallbackPass, CancelPass = cancelPass, TotalSeconds = timer.Elapsed.TotalSeconds };
         File.WriteAllText(destination, System.Text.Json.JsonSerializer.Serialize(new { Summary = summary, Scenarios = rows },
             new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-        return usedModelForAll && spoilerAbstained && fallbackPass && cancelPass ? 0 : 1;
+        return finalMatches == rows.Count && usedModelForAll && spoilerAbstained && fallbackPass && cancelPass ? 0 : 1;
     }
 
     private sealed record Example(string Group, string Scope, string Question, string? Expected);

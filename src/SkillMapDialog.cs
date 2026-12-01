@@ -7,7 +7,7 @@ internal sealed class SkillMapDialog : Form
         "Print & Strings · " + (s.Stage >= 1 ? "Mastered" : "Available"),
         "Two-Line Order · " + (s.Stage >= 3 ? "Mastered" : s.Stage >= 1 ? "Available" : "Upcoming"),
         "Variables & State · " + (s.RouteStep >= 2 ? "Mastered" : s.Stage >= 3 ? "Available" : "Upcoming"),
-        "Booleans, Case Sensitivity & not · " + (s.RelayMonitorUnlocked ? "Mastered" : "Available"),
+        "Booleans, Case Sensitivity & not · " + (s.Stage == 0 ? "Unlocks after first contact" : s.RelayMonitorUnlocked ? "Mastered" : "Available"),
         "Input & Conditionals · " + (s.SeasonStep >= 3 ? "Mastered" : s.RouteStep >= 3 ? "Available" : "Upcoming"),
         "Lists, Loops & Functions · " + (s.SeasonStep >= 5 ? "Mastered" : s.SeasonStep >= 3 ? "Available" : "Upcoming")
     ];
@@ -24,7 +24,9 @@ internal sealed class SkillMapDialog : Form
         Controls.Add(list);
         list.Controls.Add(RelayDesk.Caption($"Current streak: {state.CurrentStreak}   ·   Best: {state.BestStreak}   ·   First-try streak: {state.FirstTryStreak}"));
         foreach (string row in Rows(state)) list.Controls.Add(RelayDesk.Caption(row));
-        list.Controls.Add(RelayDesk.Button("Open Relay Diagnostics", () => DialogResult = DialogResult.Yes));
+        var launch = RelayDesk.Button("Open Relay Diagnostics", () => DialogResult = DialogResult.Yes);
+        launch.Enabled = state.Stage >= 1;
+        list.Controls.Add(launch);
         list.Controls.Add(RelayDesk.Button("Notebook · Boolean reference", () => DialogResult = DialogResult.OK));
     }
 }

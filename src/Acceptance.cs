@@ -71,31 +71,49 @@ internal static class Acceptance
             Require((await StationGrader.CheckAsync(runner, output with { Cases = [new("Console", "5")] },
                 $"total=8\ndiscount=3\nprint({expr})")).Kind == GradeOutcomeKind.Passed, expr);
         foreach (var source in new[] { "print(not relay_on)", "relay_on = True\nprint( not  relay_on )",
+            "relay_on: bool = True\nprint(not relay_on)", "'module doc'\nimport sys\nrelay_on = bool(1)\nprint(not relay_on)", "relay_on=True\nrelay_on=True\nprint(not relay_on)",
             "relay_on = False\nprint(not(relay_on))", "offline = not relay_on\nprint(offline)", "from builtins import print\nprint(not relay_on)", "false = False\nprint(not relay_on)" })
         {
             var result = await StationGrader.CheckAsync(runner, RelayDesk.Relay, source);
             Require(result.Kind == GradeOutcomeKind.Passed && result.Readings.Count == 2 && result.Readings.All(r => r.Passed), source + result);
         }
-        foreach (var source in new[] { "print(False)", "print('False')", "print(str(not relay_on))", "relay_on=True\nrelay_on=True\nprint(not relay_on)" })
+        foreach (var source in new[] { "print(False)", "print('False')", "print(str(not relay_on))" })
         {
             var result = await StationGrader.CheckAsync(runner, RelayDesk.Relay, source);
             Require(result.Kind == GradeOutcomeKind.RequirementNotMet && result.ErrorType == "" && result.Readings.Count == 2 &&
                 !result.Readings[1].Passed, source + result);
-            if (!source.StartsWith("relay_on")) Require(result.PlainEnglishNudge.Contains("text matched"), result.PlainEnglishNudge);
+            Require(result.PlainEnglishNudge.Contains("text matched") == source.Contains("str("), result.PlainEnglishNudge);
         }
         foreach (var (source, type) in new[] { ("# learner line one\nprint(false)", "NameError"), ("relay_on=True\nprint(", "SyntaxError") })
         {
             var result = await StationGrader.CheckAsync(runner, RelayDesk.Relay, source);
             Require(result.Kind == GradeOutcomeKind.PythonError && result.LearnerLine == 2 && result.ErrorType == type, result.ToString());
+            if (type == "SyntaxError") Require(!result.Traceback.Contains("ast.py") && !result.Traceback.Contains("Traceback") && result.Traceback.Contains("radio_script.py"), result.Traceback);
             if (type == "NameError") Require(result.PlainEnglishNudge.Contains(StationGrader.CaseHint("false")), result.PlainEnglishNudge);
+        }
+        foreach (var (source, type) in new[] { ("while True: pass", "TimeoutError"), ("input()", "EOFError") })
+        {
+            var grade = await StationGrader.CheckAsync(runner, RelayDesk.Relay, source);
+            Require(grade.Kind == GradeOutcomeKind.PythonError && grade.ErrorType == type && grade.PlainEnglishNudge.Contains("input()"), grade.ToString());
         }
         var dead = await StationGrader.CheckAsync(runner, RelayDesk.Relay, "if False:\n    not relay_on\nprint(relay_on == False)");
         Require(dead.Kind == GradeOutcomeKind.RequirementNotMet, "Unused not operator satisfied technique");
         var state = RadioState.Load();
         Require(!state.RelayMonitorUnlocked && !state.StationLog.Contains("23:41") && state.DifficultyMode == "Guided" &&
             !SkillMapDialog.Rows(state).Any(s => s.Contains("Iris") || s.Contains("1998")), "Fresh relay state leaked clue");
+        Require(!FieldNotebook.LearningPassages(0).Any(x => x.Contains(FieldNotebook.BooleanTitle)) &&
+            FieldNotebook.LearningPassages(1).Any(x => x.Contains(FieldNotebook.BooleanTitle)), "Boolean lesson unlock level");
+        Require(!FieldDeskPanel.CanConfirmFailure(new("relay.not-test", 1, [], "", IsFirstFailure: true, OutcomeKind: GradeOutcomeKind.CheckerFailure)), "Checker failure eligible for model confirmation");
+        string explanation = RadioDesk.ExplainPythonError("  File \"radio_script.py\", line 2\nNameError:  Unknown name. Did you mean False?.");
+        Require(explanation.StartsWith("Line 2 · NameError: Unknown name. Did you mean False? Check"), explanation);
+        state.UnlockRelayMonitor("independent");
+        Require(!state.RelayMonitorUnlocked && SkillMapDialog.Rows(state)[3].Contains("Unlocks after first contact") &&
+            state.StationLog.Contains("send a hail") && !new[] { "1998", "final sign-off", "test drum", "Iris", "maintenance record" }.Any(word =>
+                (state.StationLog + string.Join(" ", state.OpeningEvidence)).Contains(word, StringComparison.OrdinalIgnoreCase)), "Premature relay or chapter spoiler");
         for (int i = 0; i < 5; i++) state.RecordExercisePass("test." + i, true);
         Require(state.RecordExercisePass("posts", true) == (true, 6) && state.RecordExercisePass("posts", true) == (false, 6), "Duplicate streak");
+        state.RecordExerciseFailure("posts", GradeOutcomeKind.PythonError);
+        Require(state.CurrentStreak == 6 && state.FirstTryStreak == 6, "Replay failure reset streak");
         state.RelayDrafts["relay.not-test"] = "print(false)";
         StationGrader.InjectFailureForTest = true;
         try
@@ -114,6 +132,7 @@ internal static class Acceptance
             var attempt = await StationGrader.CheckAsync(runner, contract, $"print(not {contract.RequireVariableName})");
             var fresh = RadioState.Load();
             Require(attempt.Kind == GradeOutcomeKind.Passed, contract.Title);
+            fresh.Apply("print('Hello station')", new("Hello station", "", true, false));
             fresh.UnlockRelayMonitor(unlock);
             fresh.UnlockRelayMonitor(unlock == "independent" ? "corrective" : "independent");
             Require(fresh.RelayUnlockSource == unlock && fresh.OpeningEvidence.Contains(RadioState.RelayClue) && fresh.CaseCards().Contains(RadioState.RelayClue)
@@ -147,6 +166,20 @@ internal static class Acceptance
                 {
                     Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", Path.Combine(previous, "ui-" + corrective));
                     var state = RadioState.Load();
+                    state.Apply("print('Hello station')", new("Hello station", "", true, false));
+                    if (!corrective)
+                    {
+                        using var radio = new RadioDesk { Location = new Point(-12000, 0), FormBorderStyle = FormBorderStyle.Sizable, ClientSize = new Size(1900, 1000) };
+                        IEnumerable<Control> Descendants(Control parent) => parent.Controls.Cast<Control>().SelectMany(c => Descendants(c).Prepend(c));
+                        var controls = Descendants(radio).ToArray();
+                        Require(!controls.Single(c => c.Text == "Relay lab").Visible, "Fresh radio exposes relay lab");
+                        var status = controls.OfType<Label>().Single(c => c.AccessibleName == "Receiver status");
+                        status.Text = RadioDesk.ExplainPythonError("NameError: name 'false' is not defined");
+                        radio.Show();
+                        radio.PerformLayout();
+                        Require(!controls.Single(c => c.Text == "Relay lab").Visible && status.Height >= status.GetPreferredSize(new Size(status.Width, 0)).Height, "Windowed radio clipped the receiver status or exposed the lab");
+                        radio.Close();
+                    }
                     using var host = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-12000, 0), Size = new Size(100, 100), ShowInTaskbar = false };
                     using var desk = new RelayDesk(state, () => { }) { TopLevel = false, FormBorderStyle = FormBorderStyle.None };
                     host.Controls.Add(desk);
@@ -176,19 +209,24 @@ internal static class Acceptance
                             }
                             Find("Only the Boolean False").Focus();
                             Require(state.CurrentStreak == 0 && state.AttemptedWithMistakeOrHelp.Count == 0 && !Find("Continue").Enabled, "Focus submitted an answer");
+                            Click("Only the Boolean False");
+                            Require(Children(desk).Any(c => c.Text.StartsWith("Boolean False skips")), "Missing Boolean choice feedback");
                             Click("Both values");
+                            Require(Children(desk).Any(c => c.Text.StartsWith("Matching printed text")), "Missing both-values feedback");
                             Require(!Find("Continue").Enabled, "Wrong choice advanced");
                             Click("Only the string \"False\"");
                             Require(state.RelayChoiceAnswered && state.CurrentStreak == 1 && Find("Continue").Enabled, "Deliberate choice did not score");
                             Click("Continue");
                             Click("Difficulty: Guided");
                             Require(Editor().Text.ReplaceLineEndings("\n") == RelayDesk.Starter(RelayDesk.Relay, "Medium"), "Medium starter");
+                            Require(Editor().Font.Name == "Consolas", "Relay editor font");
                             await Run("# line one\nprint(false)");
                             Require(Editor().SelectedText == "print(false)" && Children(desk).OfType<RichTextBox>().Any(c => c.Text.Contains("case-sensitive")),
                                 "First failure did not highlight or coach in Medium");
                             Click("Show Python traceback");
                             await Run("relay_on=True\nprint(not relay_on)");
                             Require(state.RelayNotPassed && Find("Continue").Enabled, "Relay not test failed");
+                            Require(Children(desk).Any(c => c.Text.Contains("[OFFLINE LAMP LIT]")), "Missing live relay readout");
                             string? capture = Environment.GetEnvironmentVariable("KESTREL_CAPTURE_RELAY");
                             if (!string.IsNullOrEmpty(capture))
                             {
@@ -202,6 +240,8 @@ internal static class Acceptance
                                 await Run("print(False)");
                                 Click("Try a short corrective drill");
                                 Click("False");
+                                Require(Children(desk).Any(c => c.Text.Contains("does not assign a new value")), "Missing breaker explanation");
+                                Click("Continue to fresh check");
                                 await Run("print(not drum_sealed)");
                             }
                             else await Run("print(not line_locked)");
@@ -469,7 +509,8 @@ internal static class Acceptance
         Require(aborted.Selection.Cancelled && aborted.Text == null && !aborted.UsedFallback, "Cancelled coaching showed a fallback.");
         var quiet = await offline.CoachAsync(context with { QuietMode = true }, CancellationToken.None, unsolicited: true).ConfigureAwait(false);
         var mastery = await offline.CoachAsync(context with { MasteryStreak = 2 }, CancellationToken.None, unsolicited: true).ConfigureAwait(false);
-        Require(quiet.Text == null && mastery.Text == null, "Quiet or mastery did not suppress unsolicited coaching.");
+        var medium = await offline.CoachAsync(context with { DifficultyMode = "Medium" }, CancellationToken.None, unsolicited: true);
+        Require(medium.Text == null && quiet.Text == null && mastery.Text == null, "Quiet or mastery did not suppress unsolicited coaching.");
         var zero = new FieldDirector((_, _, _) => Task.FromResult(new FieldSelection(0, null, "0", 0, true, true, false, null)));
         var spoiler = await zero.AskAsync(new DirectorContext("radio.contact", 5, []),
             "Who made Iris’s voice appear in the log?", CancellationToken.None).ConfigureAwait(false);

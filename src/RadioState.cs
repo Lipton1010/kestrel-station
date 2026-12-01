@@ -64,7 +64,7 @@ public sealed partial class RadioState
     internal int CurrentStreak { get => _data.CurrentStreak; }
     internal int BestStreak { get => _data.BestStreak; }
     internal int FirstTryStreak { get => _data.FirstTryStreak; }
-    internal bool RelayMonitorUnlocked { get => _data.RelayMonitorUnlocked; set => _data.RelayMonitorUnlocked = value; }
+    internal bool RelayMonitorUnlocked { get => Stage >= 1 && _data.RelayMonitorUnlocked; set => _data.RelayMonitorUnlocked = value; }
     internal bool RelayChoiceAnswered { get => _data.RelayChoiceAnswered; set => _data.RelayChoiceAnswered = value; }
     internal bool RelayNotPassed { get => _data.RelayNotPassed; set => _data.RelayNotPassed = value; }
     internal bool RelayTransferPassed { get => _data.RelayTransferPassed; set => _data.RelayTransferPassed = value; }
@@ -75,7 +75,7 @@ public sealed partial class RadioState
     internal string RelayUnlockSource { get => _data.RelayUnlockSource; }
     internal string DifficultyMode { get => _data.DifficultyMode; set => _data.DifficultyMode = value; }
     internal Dictionary<string, string> RelayDrafts { get => _data.RelayDrafts; }
-    internal const string RelayClue = "INTERLOCK READOUT: Ridge copper carrier lock bypassed manually at 23:41 on 14 NOV 1998 — 15 minutes before the final sign-off. Second voice feed patched through test drum.";
+    internal const string RelayClue = "AUXILIARY RELAY MONITOR ONLINE · INTERLOCK READOUT: Ridge copper carrier interlock shows a manual bypass held open from the relay hut — a second live relay line is bridged behind the station receiver.";
     internal void MarkHelp(string id)
     {
         if (!AttemptedWithMistakeOrHelp.Contains(id)) AttemptedWithMistakeOrHelp.Add(id);
@@ -94,21 +94,22 @@ public sealed partial class RadioState
 
     internal void RecordExerciseFailure(string exerciseId, GradeOutcomeKind kind)
     {
-        if (kind is not (GradeOutcomeKind.PythonError or GradeOutcomeKind.RequirementNotMet)) return;
+        if (CompletedExercises.Contains(exerciseId) || kind is not (GradeOutcomeKind.PythonError or GradeOutcomeKind.RequirementNotMet)) return;
         _data.CurrentStreak = _data.FirstTryStreak = 0;
         MarkHelp(exerciseId);
     }
 
     internal void UnlockRelayMonitor(string source)
     {
+        if (Stage < 1) return;
         RelayMonitorUnlocked = true;
         if (!MasteredSkills.Contains("booleans-not")) MasteredSkills.Add("booleans-not");
         if (_data.RelayUnlockSource == "") _data.RelayUnlockSource = source;
     }
 
     internal string StationLog => string.Join("\r\n\r\n", "SITES & INSTRUMENTS INSPECTED\r\n" + string.Join("\r\n", InspectedEvidence),
-        "TOOLS ONLINE\r\nRadio Transceiver: Online\r\nAuxiliary Relay Monitor: " + (RelayMonitorUnlocked ? "Online" : "Offline — run Relay Diagnostics to bring it online"),
-        "CLUES RECOVERED\r\n" + string.Join("\r\n", OpeningEvidence), "OPEN LEADS\r\n" + (Stage < 3 ? "Establish the station’s current log date." : DateGapPending ? "Compare the brass plate and the log date." : RoutePrompt));
+        "TOOLS ONLINE\r\nRadio Transceiver: Online\r\nAuxiliary Relay Monitor: " + (RelayMonitorUnlocked ? "Online" : Stage == 0 ? "Offline" : "Offline — run Relay Diagnostics to bring it online"),
+        "CLUES RECOVERED\r\n" + string.Join("\r\n", OpeningEvidence), "OPEN LEADS\r\n" + (Stage == 0 ? "Inspect the desk and send a hail to establish contact." : Stage < 3 ? "Establish the station's current log date." : DateGapPending ? "Compare the brass plate and the log date." : RoutePrompt));
 
     public string Draft
     {
@@ -162,6 +163,7 @@ public sealed partial class RadioState
     internal string ExerciseStarter => Stage switch
     {
         0 or 1 => $"print(\"{BufferedHail}\")",
+        2 when DifficultyMode == "Medium" => "",
         2 => "# Example: print(\"Your words\")",
         _ when RouteStep == 1 => RouteStarter,
         _ => RadioTool
@@ -401,7 +403,7 @@ public sealed partial class RadioState
             return;
         _data.Stage = 2;
         _data.HelpLevel = 0;
-        _data.Draft = "# Example: print(\"Your words\")";
+        _data.Draft = ExerciseStarter;
         _data.LastWorking = "";
     }
 

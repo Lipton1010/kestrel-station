@@ -16,7 +16,9 @@ public class RadioDesk : Form
     private readonly Button leftChoice = new(), rightChoice = new(), nextCase = new(), export = new(), editReplay = new();
     private readonly Button run = new(), stop = new(), restore = new(), continueButton = new(), details = new(), clarify = new();
     private readonly Button checkGap = new(), skipGap = new();
-    private readonly DeskNavigationButton save = new();
+    private readonly DeskNavigationButton save = new(), lab = new();
+    private readonly Button monitor = new();
+    private readonly Label monitorHeading;
     private readonly TextBox editor = new(), output = new(), reply = new(), input = new(), transcript = new(),
         diagnostic = new(), prediction = new(), gapBox = new();
     private readonly Label objective = new(), instruction = new(), clue = new(), checks = new(), status = new(), checkpointStatus = new(), gapFeedback = new();
@@ -84,19 +86,21 @@ public class RadioDesk : Form
         ConfigureButton(windowToggle, "Windowed");
         ConfigureButton(save, "Save & leave");
         save.Click += (_, _) => Close();
-        var lab = new DeskNavigationButton();
+
         var map = new DeskNavigationButton();
-        var monitor = new Button();
+
         ConfigureButton(lab, "Relay lab");
         ConfigureButton(map, "Skill map");
         string MonitorStatus() => state.RelayMonitorUnlocked ? "✓ Relay Monitor Online" : "Relay Monitor · Offline — Open Relay Diagnostics";
         ConfigureButton(monitor, MonitorStatus());
         void OpenLab()
         {
-            if (running) return;
+            if (running || state.Stage < 1) return;
             using var desk = new RelayDesk(state, () => OpenNotebook(null, true)) { Bounds = Bounds, StartPosition = FormStartPosition.Manual,
                 FormBorderStyle = FormBorderStyle };
+            string starter = state.ExerciseStarter;
             desk.ShowDialog(this);
+            if (editor.Text == starter && starter != state.ExerciseStarter) SetEditor(state.ExerciseStarter);
             monitor.Text = MonitorStatus();
             RefreshScene();
         }
@@ -180,7 +184,8 @@ public class RadioDesk : Form
         gapFeedback.AccessibleName = "Date gap feedback";
         Add(brief, gapFeedback);
 
-        Add(brief, Heading("Auxiliary Relay Panel"));
+        monitorHeading = Heading("Auxiliary Relay Panel");
+        Add(brief, monitorHeading);
         Add(brief, monitor);
         Add(brief, Heading("INSPECT THE DESK"));
         var items = Flow();
@@ -307,6 +312,7 @@ public class RadioDesk : Form
         inputRow.Controls.AddRange([input, send]);
         Add(work, inputRow);
         ConfigureLabel(status, accent);
+        status.Dock = DockStyle.Top;
         status.AccessibleName = "Receiver status";
         status.TextChanged += (_, _) => status.Visible = status.Text.Length > 0;
         status.Visible = false;
@@ -325,7 +331,7 @@ public class RadioDesk : Form
         FieldTheme.UseDarkScrollBar(diagnostic);
         diagnostic.AccessibleName = "Python traceback";
         Add(work, diagnostic);
-        Wrap(work, status);
+        Wrap(rightScroll, status);
 
         var log = Column();
         log.Padding = new Padding(12);
@@ -508,6 +514,7 @@ public class RadioDesk : Form
 
     private void RefreshScene()
     {
+        monitorHeading.Visible = monitor.Visible = lab.Visible = state.Stage >= 1;
         scene.Image = scenes[state.Route == "operator" ? 2 : state.Route == "archive" ? 3 : state.Stage >= 1 ? 1 : 0];
         scene.RouteArt = state.Route.Length != 0;
         (objective.Text, instruction.Text) = state.SceneKey switch
@@ -568,8 +575,7 @@ public class RadioDesk : Form
             || observedScene == "radio.discrepancy") ? observedScene : ChecksScene;
         var currentChecks = RadioState.Checks(displayScene, observedScene == displayScene ? lastResult : null, freshReading);
         checks.Text = FormatChecks(currentChecks);
-        checksHeading.Visible = currentChecks.Length > 0;
-        checks.Visible = currentChecks.Length > 0;
+        checksHeading.Visible = checks.Visible = currentChecks.Length > 0 && (state.DifficultyMode != "Medium" || lastResult != null);
         tutor.Sync();
     }
 
@@ -707,7 +713,7 @@ public class RadioDesk : Form
         return new DirectorContext(state.SceneKey, ticket, state.OpeningEvidence, editor.Text,
             matches ? lastResult?.Output ?? "" : "", matches && lastResult is { Success: false, Stopped: false } ? lastResult.Error : "",
             FormatChecks(rows), rows.Where(row => row.Passed == false).Select(row => row.Key).ToArray(),
-            matches ? observedPrediction : prediction.Text.Trim(), tier, masteryStreak, state.QuietMode, Math.Min(2, state.Stage));
+            matches ? observedPrediction : prediction.Text.Trim(), tier, masteryStreak, state.QuietMode, Math.Min(2, state.Stage), DifficultyMode: state.DifficultyMode);
     }
 
     private Task Coach(int tier, bool unsolicited = false) => tutor.CoachAsync(tier, unsolicited);
@@ -872,7 +878,7 @@ public class RadioDesk : Form
         void SizeLabels()
         {
             foreach (var label in labels)
-                label.MaximumSize = new Size(Math.Max(60, panel.ClientSize.Width - panel.Padding.Horizontal - 6), 0);
+                label.MaximumSize = new Size(Math.Max(60, panel.ClientSize.Width - panel.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 6), 0);
         }
         panel.SizeChanged += (_, _) => SizeLabels();
         SizeLabels();
@@ -884,7 +890,7 @@ public class RadioDesk : Form
             return "Python stopped without finishing. Check whether your code exits early.";
         var frame = Regex.Match(error, @"(?m)^\s*File ""radio_script\.py"", line (\d+)", RegexOptions.RightToLeft);
         var exception = Regex.Match(error, @"(?m)^(\w+(?:Error|Exception)):\s*([^\r\n]*)", RegexOptions.RightToLeft);
-        string message = exception.Groups[2].Value;
+        string message = Regex.Replace(exception.Groups[2].Value.Trim().TrimEnd('.'), @"\s+", " ");
         string fix = exception.Groups[1].Value switch
         {
             "SyntaxError" when message.Contains("unterminated string", StringComparison.OrdinalIgnoreCase) =>
@@ -901,7 +907,7 @@ public class RadioDesk : Form
             "ZeroDivisionError" => "Change the divisor so it isn't zero.",
             _ => "Open the Python traceback for the details."
         };
-        return (frame.Success ? $"Line {frame.Groups[1].Value} · " : "") + exception.Groups[1].Value + ": " + message + ". " + fix;
+        return (frame.Success ? $"Line {frame.Groups[1].Value} · " : "") + exception.Groups[1].Value + ": " + message + (message.EndsWith('?') ? " " : ". ") + fix;
     }
 
     private void OpenNotebook(SeasonDesk? owner, bool booleanLesson = false)
@@ -915,7 +921,7 @@ public class RadioDesk : Form
 
         bool studying = state.SeasonStep > 0 || owner != null;
         int Level() => studying ? state.SeasonStep switch { 0 => 3, 1 or 2 => 4, 3 => 5, 4 or 5 or 6 => 6, _ => 7 }
-            : state.RouteStep > 0 ? 2 : state.Stage >= 2 ? 1 : 0;
+            : state.RouteStep > 0 ? 2 : state.Stage >= 1 ? 1 : 0;
         string clues = string.Join("\n\n", state.InspectedEvidence.Append(state.NotebookClues));
         string[] Cards() => studying ? [.. state.InspectedEvidence, .. state.CaseCards()] : state.OpeningEvidence;
         var notebook = new FieldNotebook(clues, Level(), state.NotebookNotes, notes => { state.NotebookNotes = notes; state.Save(); }, music.Checked, effects.Checked,
