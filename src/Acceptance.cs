@@ -89,7 +89,12 @@ internal static class Acceptance
             var result = await StationGrader.CheckAsync(runner, RelayDesk.Relay, source);
             Require(result.Kind == GradeOutcomeKind.PythonError && result.LearnerLine == 2 && result.ErrorType == type, result.ToString());
             if (type == "SyntaxError") Require(!result.Traceback.Contains("ast.py") && !result.Traceback.Contains("Traceback") && result.Traceback.Contains("radio_script.py"), result.Traceback);
-            if (type == "NameError") Require(result.PlainEnglishNudge.Contains(StationGrader.CaseHint("false")), result.PlainEnglishNudge);
+            if (type == "NameError")
+            {
+                var split = StationGrader.DisplayFailure(result);
+                Require(split.Coaching == StationGrader.CaseHint("false") &&
+                    (!result.Traceback.Contains("Did you mean:") || split.Verdict.EndsWith("Did you mean: 'False'?")), result.PlainEnglishNudge);
+            }
         }
         foreach (var (source, type) in new[] { ("while True: pass", "TimeoutError"), ("input()", "EOFError") })
         {
@@ -98,6 +103,7 @@ internal static class Acceptance
         }
         var dead = await StationGrader.CheckAsync(runner, RelayDesk.Relay, "if False:\n    not relay_on\nprint(relay_on == False)");
         Require(dead.Kind == GradeOutcomeKind.RequirementNotMet, "Unused not operator satisfied technique");
+        Require(StationGrader.DisplayFailure(dead).Verdict == "✗ Output text matched — stated requirement not met", "Requirement verdict contradicted the matched output");
         var state = RadioState.Load();
         Require(!state.RelayMonitorUnlocked && !state.StationLog.Contains("23:41") && state.DifficultyMode == "Guided" &&
             !SkillMapDialog.Rows(state).Any(s => s.Contains("Iris") || s.Contains("1998")), "Fresh relay state leaked clue");
@@ -181,18 +187,40 @@ internal static class Acceptance
                         Require(!controls.Single(c => c.Text == "Relay lab").Visible, "Fresh radio exposes relay lab");
                         var status = controls.OfType<Label>().Single(c => c.AccessibleName == "Receiver status");
                         status.Text = RadioDesk.ExplainPythonError("NameError: name 'false' is not defined");
-                        radio.Show();
-                        foreach (var size in new[] { new Size(1280, 720), new Size(3840, 2160) })
+                        radio.Shown += async (_, _) =>
                         {
-                            var surface = radio.Controls[0];
-                            surface.Dock = DockStyle.None;
-                            surface.Size = size;
-                            status.Text = RadioDesk.ExplainPythonError("NameError: name 'false' is not defined");
-                            radio.PerformLayout();
-                            Require(status.Height >= status.GetPreferredSize(new Size(status.Width, 0)).Height, $"Receiver status clipped at {size}");
-                        }
-                        Require(!controls.Single(c => c.Text == "Relay lab").Visible && status.Height >= status.GetPreferredSize(new Size(status.Width, 0)).Height, "Windowed radio clipped the receiver status or exposed the lab");
-                        radio.Close();
+                            try
+                            {
+                                controls.OfType<Button>().Single(b => b.Text == "Station log").PerformClick();
+                                var title = controls.OfType<Label>().Single(c => c.Text == "SITES & INSTRUMENTS INSPECTED");
+                                Require(!title.UseMnemonic && title.AccessibilityObject.Name == title.Text, "Station record lost its literal ampersand");
+                                controls.OfType<Button>().Single(b => b.Text == "Close station log").PerformClick();
+                                foreach (var size in new[] { new Size(1280, 720), new Size(3840, 2160) })
+                                {
+                                    var surface = radio.Controls[0];
+                                    surface.Dock = DockStyle.None;
+                                    surface.Size = size;
+                                    var draft = controls.OfType<TextBox>().Single(c => c.AccessibleName == "Python editor");
+                                    draft.Text = "raise ValueError('" + string.Concat(Enumerable.Repeat("receiver signal lost ", 6)) + "')";
+                                    controls.OfType<Button>().Single(b => b.Text == "Run").PerformClick();
+                                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                                    while (!status.Text.Contains("ValueError") && timer.Elapsed < Timeout)
+                                    {
+                                        await Task.Delay(10);
+                                    }
+                                    var scroll = (Panel)status.Parent!.Parent!;
+                                    var bounds = scroll.RectangleToClient(status.RectangleToScreen(status.ClientRectangle));
+                                    Require(status.Text.Contains("ValueError") && scroll.ClientRectangle.Contains(bounds), $"Receiver error outside viewport at {size}: {bounds} in {scroll.ClientSize}");
+                                    radio.PerformLayout();
+                                    Require(status.Height >= status.GetPreferredSize(new Size(status.Width, 0)).Height, $"Receiver status clipped at {size}");
+                                }
+                                Require(!controls.Single(c => c.Text == "Relay lab").Visible && status.Height >= status.GetPreferredSize(new Size(status.Width, 0)).Height, "Windowed radio clipped the receiver status or exposed the lab");
+                            }
+                            catch (Exception ex) { failure = ex; }
+                            finally { radio.Close(); }
+                        };
+                        Application.Run(radio);
+                        if (failure != null) break;
                     }
                     using var host = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-12000, 0), Size = new Size(100, 100), ShowInTaskbar = false };
                     using var desk = new RelayDesk(state, () => { }) { TopLevel = false, FormBorderStyle = FormBorderStyle.None };
@@ -245,6 +273,26 @@ internal static class Acceptance
                             await Run("relay_on=True\nprint(not relay_on)");
                             Require(state.RelayNotPassed && Find("Continue").Enabled, "Relay not test failed");
                             Require(Children(desk).Any(c => c.Text.Contains("[OFFLINE LAMP LIT]")), "Missing live relay readout");
+                            var readout = Children(desk).OfType<TextBox>().Single(c => c.AccessibleName == "Relay test readout");
+                            var original = viewport.Size;
+                            foreach (var size in new[] { new Size(1280, 720), new Size(1920, 1080), new Size(3840, 2160) })
+                            {
+                                viewport.Size = size;
+                                // Exercise 144-DPI glyph sizes even on a 96-DPI test monitor.
+                                var normal = desk.Font;
+                                using var scaled = new Font(normal.FontFamily, normal.Size * 144f / desk.DeviceDpi);
+                                if (size.Width == 1920) desk.Font = scaled;
+                                using var graphics = readout.CreateGraphics();
+                                Require(!readout.WordWrap && readout.ReadOnly && readout.TabStop &&
+                                    readout.Lines.All(line => TextRenderer.MeasureText(graphics, line, readout.Font).Width <= readout.ClientSize.Width - 6) &&
+                                    readout.GetLineFromCharIndex(readout.TextLength - 1) == readout.Lines.Length - 1 &&
+                                    readout.GetPositionFromCharIndex(readout.Text.LastIndexOf('[')).Y + readout.Font.Height <= readout.ClientSize.Height,
+                                    $"Relay table clipped or wrapped at {size}");
+                                desk.Font = normal;
+                                var response = Children(desk).OfType<RichTextBox>().Single(c => c.AccessibleName == "Field Desk response");
+                                Require(response.ClientSize.Height >= response.Font.Height * 2 + 2, $"Tutor response clipped at {size}");
+                            }
+                            viewport.Size = original;
                             string? capture = Environment.GetEnvironmentVariable("KESTREL_CAPTURE_RELAY");
                             if (!string.IsNullOrEmpty(capture))
                             {

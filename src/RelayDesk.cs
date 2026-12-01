@@ -39,7 +39,7 @@ internal sealed class RelayDesk : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 180));
         Controls.Add(layout);
         var nav = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         layout.Controls.Add(nav, 0, 1);
@@ -73,8 +73,8 @@ internal sealed class RelayDesk : Form
             int points = Math.Clamp((int)Math.Round(Math.Min(layout.ClientSize.Width / 1280.0, layout.ClientSize.Height / 720.0) * 11), 10, 25);
             if (!faces.TryGetValue(points, out var face)) faces[points] = face = new Font("Segoe UI", points);
             Font = face;
-            foreach (var label in left.Controls.OfType<Label>().Concat(right.Controls.OfType<Label>()))
-                if (label.AccessibleName == "Relay test readout") label.Font = EditorFont(Math.Max(8, points * .84f));
+            layout.RowStyles[3].Height = Math.Max(tutor.Fit(points / 11f, tutor.Width, face, face, face),
+                layout.ClientSize.Height * .26f);
             if (editor is { IsDisposed: false })
             {
                 if (editor.Font.Size != points) editor.Font = EditorFont(points);
@@ -160,7 +160,7 @@ internal sealed class RelayDesk : Form
             left.Controls.Add(Caption("Use True and False for yes/no decisions. not flips a truth value without changing the stored value."));
             left.Controls.Add(Caption($"Current streak: {state.CurrentStreak}   ·   First-try streak: {state.FirstTryStreak}"));
             left.Controls.Add(Caption(SkillMapDialog.Legend));
-            right.Controls.Add(Instrument(RadioState.RelayClue));
+            right.Controls.Add(Caption(RadioState.RelayClue));
             var back = Button("Return to station desk", Close);
             Primary(back, true);
             right.Controls.Add(back);
@@ -226,14 +226,33 @@ internal sealed class RelayDesk : Form
         tutor.ShowSuccessBanner($"✓ Correct · Streak: {state.CurrentStreak}");
     }
 
-    private Label Instrument(string text)
+    private TextBox Instrument()
     {
-        var label = Caption(text);
-        label.AccessibleName = "Relay test readout";
-        label.Font = EditorFont(Math.Max(8, Font.Size * .84f));
-        label.BackColor = Color.FromArgb(12, 24, 25);
-        label.ForeColor = Color.PaleGreen;
-        return label;
+        var box = new TextBox { Multiline = true, ReadOnly = true, WordWrap = false, TabStop = true,
+            ScrollBars = ScrollBars.None, BorderStyle = BorderStyle.FixedSingle, Dock = DockStyle.Top,
+            AccessibleName = "Relay test readout", BackColor = Color.FromArgb(12, 24, 25), ForeColor = Color.PaleGreen };
+        void Arrange()
+        {
+            if (box.ClientSize.Width < 1 || box.TextLength == 0) return;
+            using var graphics = box.CreateGraphics();
+            var lines = box.Lines;
+            var widest = lines.MaxBy(line => line.Length)!;
+            float size = Math.Max(8, Font.Size * .84f);
+            var face = EditorFont(size);
+            while (size > 6 && TextRenderer.MeasureText(graphics, widest, face).Width > box.ClientSize.Width - 6)
+            {
+                size = Math.Max(6, size - .5f);
+                face = EditorFont(size);
+            }
+            box.Font = face;
+            box.Height = lines.Length * (int)Math.Ceiling(face.GetHeight(graphics)) + 6;
+        }
+        box.TextChanged += (_, _) => Arrange();
+        box.ClientSizeChanged += (_, _) => Arrange();
+        FontChanged += OnFormFontChanged;
+        void OnFormFontChanged(object? sender, EventArgs e) => Arrange();
+        box.Disposed += (_, _) => FontChanged -= OnFormFontChanged;
+        return box;
     }
     private static void Primary(Button button, bool active)
     {
@@ -251,10 +270,11 @@ internal sealed class RelayDesk : Form
         if (beat == 3) left.Controls.Add(Caption(corrective
             ? "Fresh check · a different reading. Passing it brings the Auxiliary Relay Monitor online — the same unlock."
             : "New wire, same skill — only the reading is given; write the check yourself."));
-        var readout = Instrument("");
+        var readout = Instrument();
+        var clue = Caption(RadioState.RelayClue);
         void Readout()
         {
-            var lines = new List<string> { "STATE | INPUT | EXPECTED | RECEIVED       | LAMP   | RESULT" };
+            var lines = new List<string> { "STATE INPUT EXPECTED RECEIVED       LAMP   RESULT" };
             for (int i = 0; i < c.Cases.Length; i++)
             {
                 var test = c.Cases[i];
@@ -264,14 +284,15 @@ internal sealed class RelayDesk : Form
                 if (actual.Length > 14) actual = actual[..11] + "...";
                 bool lit = passed && i == 1;
                 string result = row == null ? "Awaiting test" : row.Passed ? "PASS" : "CHECK";
-                lines.Add($"{(char)('A' + i),-5} | {test.Input,-5} | {test.Expected,-8} | {actual,-14} | {(lit ? "[LIT]" : "[DARK]"),-6} | {result}");
+                lines.Add($"{(char)('A' + i),-5} {test.Input,-5} {test.Expected,-8} {actual,-14} {(lit ? "[LIT]" : "[DARK]"),-6} {result}");
             }
             if (passed && c == Relay) lines.Add("[OFFLINE LAMP LIT]");
-            if (passed && beat == 3) lines.Add(RadioState.RelayClue);
-            readout.Text = string.Join("\n", lines);
+            clue.Visible = passed && beat == 3;
+            readout.Text = string.Join(Environment.NewLine, lines);
         }
         Readout();
         left.Controls.Add(readout);
+        left.Controls.Add(clue);
         var hint = Caption("Look at the name holding the reading. Which operator computes its opposite?");
         hint.Visible = false;
         left.Controls.Add(Button("Extra help", () => { hint.Visible = !hint.Visible; if (hint.Visible) Help(); }));

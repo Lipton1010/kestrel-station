@@ -7,6 +7,7 @@ namespace Kestrel;
 public class RadioDesk : Form
 {
     private readonly RadioState state;
+    private readonly Panel rightScroll;
     private readonly RadioAudio audio;
     private readonly RadioRunner runner = new();
     private readonly FieldDeskPanel tutor;
@@ -153,7 +154,7 @@ public class RadioDesk : Form
         right.RowCount = 2;
         right.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
         right.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
-        var rightScroll = Scroller(work);
+        rightScroll = Scroller(work);
         right.Controls.Add(rightScroll, 0, 0);
         right.Controls.Add(tutor, 0, 1);
         split.Controls.Add(left, 0, 0);
@@ -727,6 +728,11 @@ public class RadioDesk : Form
                 else if (state.DateGapPending && before != state.SceneKey) gapBox.Focus();
                 else if (state.Stage == 1) continueButton.Focus();
                 else editor.Focus();
+                if (lastResult is { Success: false, Stopped: false } && status.Text.Length > 0)
+                {
+                    rightScroll.ScrollControlIntoView(details.Visible ? details : status);
+                    rightScroll.ScrollControlIntoView(status);
+                }
             }
         }
         if (banner != null) tutor.ShowSuccessBanner(banner);
@@ -1054,7 +1060,7 @@ public class RadioDesk : Form
     }
     private void ConfigureText(TextBox box, bool readOnly, int height) { box.Multiline = true; box.ReadOnly = readOnly; box.TabStop = true; box.BackColor = field; box.ForeColor = readOnly ? Color.FromArgb(186, 207, 184) : ink; box.BorderStyle = BorderStyle.FixedSingle; box.Height = height; box.Dock = DockStyle.Top; box.Margin = new Padding(0, 2, 0, 4); }
     private void ConfigureLabel(Label label, Color color) { label.AutoSize = true; label.MaximumSize = new Size(900, 0); label.ForeColor = color; label.Margin = new Padding(0, 4, 0, 6); }
-    private Label Heading(string text) => new() { Text = text, AutoSize = true, ForeColor = accent, Font = new Font("Consolas", 9.5F, FontStyle.Bold), Margin = new Padding(0, 4, 6, 3) };
+    private Label Heading(string text) => new() { Text = text, UseMnemonic = false, AutoSize = true, ForeColor = accent, Font = new Font("Consolas", 9.5F, FontStyle.Bold), Margin = new Padding(0, 4, 6, 3) };
     private void ConfigureButton(Button button, string text, bool primary = false) { button.UseMnemonic = false; button.Text = text; button.AutoSize = true; button.AutoSizeMode = AutoSizeMode.GrowAndShrink; button.MinimumSize = new Size(0, 27); button.FlatStyle = FlatStyle.Flat; SetButtonEmphasis(button, primary); button.Margin = new Padding(0, 0, 6, 4); button.Padding = new Padding(7, 1, 7, 1); }
     private void SetButtonEmphasis(Button button, bool primary)
     {

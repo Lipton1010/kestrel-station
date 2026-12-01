@@ -32,8 +32,16 @@ internal static class StationGrader
             var header = (grade.LearnerLine is int n ? $"Line {n} · " : "") + grade.ErrorType + ": " + grade.ErrorMessage.TrimEnd('.');
             string coaching = grade.PlainEnglishNudge;
             if (coaching.StartsWith(header, StringComparison.Ordinal)) coaching = coaching[header.Length..].TrimStart('.', ' ');
+            int end = coaching.IndexOf('?');
+            if (coaching.StartsWith("Did you mean: ", StringComparison.Ordinal) && end >= 0)
+            {
+                header += ". " + coaching[..(end + 1)];
+                coaching = coaching[(end + 1)..].TrimStart();
+            }
             return (header, coaching);
         }
+        if (grade.PlainEnglishNudge.StartsWith("The output text matched", StringComparison.Ordinal))
+            return ("✗ Output text matched — stated requirement not met", grade.PlainEnglishNudge);
         int start = grade.PlainEnglishNudge.LastIndexOf("Read ", StringComparison.Ordinal);
         return ($"✗ Check: {grade.Readings.Count(r => r.Passed)} of {grade.Readings.Count} states matched",
             start < 0 ? grade.PlainEnglishNudge : grade.PlainEnglishNudge[start..]);
