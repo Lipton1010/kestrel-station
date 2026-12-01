@@ -79,12 +79,36 @@ public class RadioDesk : Form
         ConfigureButton(notebookButton, "Notebook");
         notebookButton.Click += (_, _) => BeginInvoke(() => OpenNotebook(null));
         var logToggle = new DeskNavigationButton();
-        ConfigureButton(logToggle, "Audio & log");
+        ConfigureButton(logToggle, "Station log");
         var windowToggle = new DeskNavigationButton();
         ConfigureButton(windowToggle, "Windowed");
         ConfigureButton(save, "Save & leave");
         save.Click += (_, _) => Close();
-        utility.Controls.AddRange([notebookButton, logToggle, windowToggle, save]);
+        var lab = new DeskNavigationButton();
+        var map = new DeskNavigationButton();
+        var monitor = new Button();
+        ConfigureButton(lab, "Relay lab");
+        ConfigureButton(map, "Skill map");
+        string MonitorStatus() => state.RelayMonitorUnlocked ? "✓ Relay Monitor Online" : "Relay Monitor · Offline — Open Relay Diagnostics";
+        ConfigureButton(monitor, MonitorStatus());
+        void OpenLab()
+        {
+            if (running) return;
+            using var desk = new RelayDesk(state, () => OpenNotebook(null, true)) { Bounds = Bounds, StartPosition = FormStartPosition.Manual,
+                FormBorderStyle = FormBorderStyle };
+            desk.ShowDialog(this);
+            monitor.Text = MonitorStatus();
+            RefreshScene();
+        }
+        lab.Click += (_, _) => OpenLab();
+        monitor.Click += (_, _) => OpenLab();
+        map.Click += (_, _) =>
+        {
+            using var skills = new SkillMapDialog(state);
+            if (skills.ShowDialog(this) == DialogResult.Yes) OpenLab();
+            else if (skills.DialogResult == DialogResult.OK) OpenNotebook(null, true);
+        };
+        utility.Controls.AddRange([lab, map, logToggle, notebookButton, windowToggle, save]);
         var navigationHint = FieldTheme.CreateNavigationHint(scene, utility);
         FieldTheme.DescribeControl(navigationHint, notebookButton, "Read your evidence and Python lessons.");
         FieldTheme.DescribeControl(navigationHint, logToggle, "Adjust sound or read past transmissions.");
@@ -156,6 +180,8 @@ public class RadioDesk : Form
         gapFeedback.AccessibleName = "Date gap feedback";
         Add(brief, gapFeedback);
 
+        Add(brief, Heading("Auxiliary Relay Panel"));
+        Add(brief, monitor);
         Add(brief, Heading("INSPECT THE DESK"));
         var items = Flow();
         for (int i = 0; i < RadioState.DeskItems.Length; i++)
@@ -312,12 +338,16 @@ public class RadioDesk : Form
         scene.Controls.Add(drawer);
         drawer.BringToFront();
         var closeLog = new Button();
-        ConfigureButton(closeLog, "Close audio & log");
+        ConfigureButton(closeLog, "Close station log");
+        Add(log, Heading("STATION LOG"));
         Add(log, closeLog);
+        var logText = new Label();
+        ConfigureLabel(logText, ink);
+        Wrap(log, logText);
         void ToggleLog()
         {
             drawer.Visible = !drawer.Visible;
-            if (drawer.Visible) { drawer.BringToFront(); closeLog.Focus(); }
+            if (drawer.Visible) { logText.Text = state.StationLog; drawer.BringToFront(); closeLog.Focus(); }
             else logToggle.Focus();
         }
         closeLog.Click += (_, _) => ToggleLog();
@@ -329,6 +359,7 @@ public class RadioDesk : Form
         music.CheckedChanged += (_, _) => { state.MusicMuted = !music.Checked; audio.SetMusicMuted(state.MusicMuted); };
         sound.Controls.AddRange([effects, music]);
         Add(log, sound);
+        Add(log, logText);
         Add(log, Heading("TRANSMISSIONS"));
         ConfigureText(transcript, true, 156);
         transcript.ScrollBars = ScrollBars.Vertical;
@@ -552,6 +583,7 @@ public class RadioDesk : Form
         InvalidateTutor();
         string source = editor.Text, sentPrediction = prediction.Text.Trim(), before = state.SceneKey;
         int previousStage = state.Stage, previousStep = state.RouteStep;
+        string? banner = null, failureHint = null;
         ResetRun();
         status.Text = "Running…";
         running = true;
@@ -579,6 +611,19 @@ public class RadioDesk : Form
             if (result.Success && !string.IsNullOrWhiteSpace(result.Output)) audio.Transmit();
             string feedback = state.Apply(source, result);
             bool advanced = previousStage != state.Stage || previousStep != state.RouteStep || before != state.SceneKey;
+            if (before is "radio.contact" or "radio.date" or "radio.discrepancy" or "radio.route.operator" or "radio.route.archive" && !result.Stopped)
+            {
+                if (advanced)
+                    banner = $"✓ Correct · Streak: {state.RecordExercisePass(before, !assisted).NewStreak}";
+                else if (!state.CanClarifyDate)
+                {
+                    var kind = result.Success ? GradeOutcomeKind.RequirementNotMet :
+                        result.Error.Contains("radio_script.py") ? GradeOutcomeKind.PythonError : GradeOutcomeKind.CheckerFailure;
+                    state.RecordExerciseFailure(before, kind);
+                    failureHint = kind switch { GradeOutcomeKind.CheckerFailure => StationGrader.Incomplete,
+                        GradeOutcomeKind.PythonError => ExplainPythonError(result.Error), _ => feedback };
+                }
+            }
             lastResult = result;
             observedScene = previousStage == 1 ? "radio.contact" : before;
             observedSource = source;
@@ -598,7 +643,9 @@ public class RadioDesk : Form
             }
             if (!result.Success && !result.Stopped)
             {
-                status.Text = ExplainPythonError(result.Error);
+                status.Text = failureHint ?? ExplainPythonError(result.Error);
+                var frame = Regex.Match(result.Error, @"File ""radio_script.py"", line (\d+)", RegexOptions.RightToLeft);
+                if (int.TryParse(frame.Groups[1].Value, out int line)) RelayDesk.Highlight(editor, line);
                 diagnostic.Text = result.Error.TrimEnd().ReplaceLineEndings(Environment.NewLine);
                 details.Visible = diagnostic.TextLength > 0;
                 reply.Text = state.LatestRadioReply;
@@ -632,7 +679,9 @@ public class RadioDesk : Form
                 else editor.Focus();
             }
         }
-        if (lastResult is { Stopped: false } && !closing.IsCancellationRequested)
+        if (banner != null) tutor.ShowSuccessBanner(banner);
+        else if (failureHint != null) await tutor.ShowFirstFailureAsync(failureHint);
+        else if (lastResult is { Stopped: false } && !closing.IsCancellationRequested)
             _ = Coach(1, unsolicited: true);
     }
 
@@ -665,6 +714,7 @@ public class RadioDesk : Form
 
     private void RecordHelp(int tier)
     {
+        state.MarkHelp(state.SceneKey);
         assisted = true;
         masteryStreak = 0;
         state.HelpLevel = tier;
@@ -682,14 +732,18 @@ public class RadioDesk : Form
             observedScene = "radio.discrepancy";
             lastResult = new(gapBox.Text, "", true, false);
             freshReading = true;
+            state.RecordExercisePass("radio.discrepancy", !assisted);
             FinishGap();
+            tutor.ShowSuccessBanner($"✓ Correct · Streak: {state.CurrentStreak}");
         }
         else
         {
+            state.RecordExerciseFailure("radio.discrepancy", GradeOutcomeKind.RequirementNotMet);
+            SaveProgress();
             checks.Text = "[✗] Finds the difference between the two years";
             gapFeedback.Text = "Compare the later year with the earlier one.";
             gapFeedback.Visible = true;
-            _ = Coach(1, unsolicited: true);
+            _ = tutor.ShowFirstFailureAsync(gapFeedback.Text);
         }
     }
 
@@ -745,13 +799,14 @@ public class RadioDesk : Form
         if (running || !state.CanClarifyDate) return;
         InvalidateTutor();
         reply.Text = state.ConfirmDateQuestion();
+        state.RecordExercisePass("radio.date", !assisted);
         audio.Discovery();
         UpdateTranscript();
         status.Text = "";
         SaveProgress();
         RefreshScene();
         gapBox.Focus();
-        _ = Coach(1, unsolicited: true);
+        tutor.ShowSuccessBanner($"✓ Correct · Streak: {state.CurrentStreak}");
     }
 
     private void SendInput()
@@ -838,16 +893,18 @@ public class RadioDesk : Form
                 "Add the matching closing bracket or parenthesis.",
             "SyntaxError" => "Check that the message is inside quotes and that the parentheses match.",
             "IndentationError" or "TabError" => "Check the spaces at the start of this line and the lines around it.",
+            "NameError" when message.Contains("'false' is not defined") => StationGrader.CaseHint("false"),
+            "NameError" when message.Contains("'true' is not defined") => StationGrader.CaseHint("true"),
             "NameError" => "Check the name's spelling and make sure it has a value before you use it.",
             "TypeError" => "Check what kind of value the operation expects.",
             "ValueError" => "Check the value passed to the operation.",
             "ZeroDivisionError" => "Change the divisor so it isn't zero.",
             _ => "Open the Python traceback for the details."
         };
-        return (frame.Success ? $"Line {frame.Groups[1].Value}. " : "Python couldn't finish the run. ") + fix;
+        return (frame.Success ? $"Line {frame.Groups[1].Value} · " : "") + exception.Groups[1].Value + ": " + message + ". " + fix;
     }
 
-    private void OpenNotebook(SeasonDesk? owner)
+    private void OpenNotebook(SeasonDesk? owner, bool booleanLesson = false)
     {
         if (owner is { IsDisposed: true }) return;
         if (owner?.OwnedForms.OfType<FieldNotebook>().FirstOrDefault() is { } open)
@@ -864,6 +921,7 @@ public class RadioDesk : Form
         var notebook = new FieldNotebook(clues, Level(), state.NotebookNotes, notes => { state.NotebookNotes = notes; state.Save(); }, music.Checked, effects.Checked,
             (musicOn, effectsOn) => { music.Checked = musicOn; effects.Checked = effectsOn; SaveProgress(); }, Cards(),
             !studying && state.Stage >= 3 ? state.LatestRadioReply : "");
+        if (booleanLesson) notebook.ShowBooleanLesson();
         if (owner == null)
         {
             using (notebook) notebook.ShowDialog(this);

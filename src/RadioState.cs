@@ -61,6 +61,55 @@ public sealed partial class RadioState
         _data = data;
     }
 
+    internal int CurrentStreak { get => _data.CurrentStreak; }
+    internal int BestStreak { get => _data.BestStreak; }
+    internal int FirstTryStreak { get => _data.FirstTryStreak; }
+    internal bool RelayMonitorUnlocked { get => _data.RelayMonitorUnlocked; set => _data.RelayMonitorUnlocked = value; }
+    internal bool RelayChoiceAnswered { get => _data.RelayChoiceAnswered; set => _data.RelayChoiceAnswered = value; }
+    internal bool RelayNotPassed { get => _data.RelayNotPassed; set => _data.RelayNotPassed = value; }
+    internal bool RelayTransferPassed { get => _data.RelayTransferPassed; set => _data.RelayTransferPassed = value; }
+    internal bool RelayCorrectiveDone { get => _data.RelayCorrectiveDone; set => _data.RelayCorrectiveDone = value; }
+    internal List<string> CompletedExercises { get => _data.CompletedExercises; }
+    internal List<string> MasteredSkills { get => _data.MasteredSkills; }
+    internal List<string> AttemptedWithMistakeOrHelp { get => _data.AttemptedWithMistakeOrHelp; }
+    internal string RelayUnlockSource { get => _data.RelayUnlockSource; }
+    internal string DifficultyMode { get => _data.DifficultyMode; set => _data.DifficultyMode = value; }
+    internal Dictionary<string, string> RelayDrafts { get => _data.RelayDrafts; }
+    internal const string RelayClue = "INTERLOCK READOUT: Ridge copper carrier lock bypassed manually at 23:41 on 14 NOV 1998 — 15 minutes before the final sign-off. Second voice feed patched through test drum.";
+    internal void MarkHelp(string id)
+    {
+        if (!AttemptedWithMistakeOrHelp.Contains(id)) AttemptedWithMistakeOrHelp.Add(id);
+    }
+
+    internal (bool NewlyCompleted, int NewStreak) RecordExercisePass(string exerciseId, bool cleanFirstTry)
+    {
+        if (CompletedExercises.Contains(exerciseId)) return (false, CurrentStreak);
+        CompletedExercises.Add(exerciseId);
+        _data.CurrentStreak++;
+        _data.BestStreak = Math.Max(BestStreak, CurrentStreak);
+        if (cleanFirstTry && !AttemptedWithMistakeOrHelp.Contains(exerciseId)) _data.FirstTryStreak++;
+        else _data.FirstTryStreak = 0;
+        return (true, CurrentStreak);
+    }
+
+    internal void RecordExerciseFailure(string exerciseId, GradeOutcomeKind kind)
+    {
+        if (kind is not (GradeOutcomeKind.PythonError or GradeOutcomeKind.RequirementNotMet)) return;
+        _data.CurrentStreak = _data.FirstTryStreak = 0;
+        MarkHelp(exerciseId);
+    }
+
+    internal void UnlockRelayMonitor(string source)
+    {
+        RelayMonitorUnlocked = true;
+        if (!MasteredSkills.Contains("booleans-not")) MasteredSkills.Add("booleans-not");
+        if (_data.RelayUnlockSource == "") _data.RelayUnlockSource = source;
+    }
+
+    internal string StationLog => string.Join("\r\n\r\n", "SITES & INSTRUMENTS INSPECTED\r\n" + string.Join("\r\n", InspectedEvidence),
+        "TOOLS ONLINE\r\nRadio Transceiver: Online\r\nAuxiliary Relay Monitor: " + (RelayMonitorUnlocked ? "Online" : "Offline — run Relay Diagnostics to bring it online"),
+        "CLUES RECOVERED\r\n" + string.Join("\r\n", OpeningEvidence), "OPEN LEADS\r\n" + (Stage < 3 ? "Establish the station’s current log date." : DateGapPending ? "Compare the brass plate and the log date." : RoutePrompt));
+
     public string Draft
     {
         get => _data.Draft;
@@ -162,7 +211,7 @@ public sealed partial class RadioState
     {
         Stage >= 1 ? "The station replied: " + ContactReply : "",
         Stage >= 3 ? "The station replied: " + DateReply : "",
-        RouteEvidence, RouteEnding
+        RelayMonitorUnlocked ? RelayClue : "", RouteEvidence, RouteEnding
     }.Where(text => text.Length > 0)];
 
     internal bool CheckDateGap(string answer)
@@ -499,6 +548,20 @@ public sealed partial class RadioState
 
     private sealed partial class SaveData
     {
+        public int CurrentStreak { get; set; }
+        public int BestStreak { get; set; }
+        public int FirstTryStreak { get; set; }
+        public bool RelayMonitorUnlocked { get; set; }
+        public bool RelayChoiceAnswered { get; set; }
+        public bool RelayNotPassed { get; set; }
+        public bool RelayTransferPassed { get; set; }
+        public bool RelayCorrectiveDone { get; set; }
+        public List<string> CompletedExercises { get; set; } = [];
+        public List<string> MasteredSkills { get; set; } = [];
+        public List<string> AttemptedWithMistakeOrHelp { get; set; } = [];
+        public string RelayUnlockSource { get; set; } = "";
+        public string DifficultyMode { get; set; } = "Guided";
+        public Dictionary<string, string> RelayDrafts { get; set; } = [];
         public bool SoundMuted { get; set; }
         public bool MusicMuted { get; set; }
         public int Version { get; set; }

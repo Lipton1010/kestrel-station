@@ -27,7 +27,7 @@ internal static class Program
             {
                 Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", Path.Combine(Path.GetDirectoryName(Path.GetFullPath(receipt))!, "self-test-" + Guid.NewGuid().ToString("N")));
                 Acceptance.RunAsync().GetAwaiter().GetResult();
-                File.WriteAllText(receipt, "PASS: bundled Python I/O, errors and interruption; radio opening, deduction, branches and save compatibility; director gating, tiering and cancellation; records-room checker, shutdown investigation, four authored mystery scenarios, and field desk source validation.");
+                File.WriteAllText(receipt, "PASS: relay contracts, dual-state grading, streaks, both playable unlock paths, Medium, error highlighting and replay; bundled Python I/O, errors and interruption; radio opening, deduction, branches and save compatibility; director gating, tiering and cancellation; records-room checker, shutdown investigation, four authored mystery scenarios, and field desk source validation.");
                 return 0;
             }
             catch (Exception ex)

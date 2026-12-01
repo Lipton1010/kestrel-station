@@ -115,6 +115,35 @@ internal sealed class FieldDeskPanel : TableLayoutPanel
         return RequestAsync(tier, (c, token) => director.CoachAsync(c, token, unsolicited));
     }
 
+    internal Task ShowFirstFailureAsync(string? immediateHint = null)
+    {
+        InvalidateTurn();
+        var snapshot = context(1, turnVersion);
+        string hint = immediateHint ?? FieldDirector.ImmediateFirstFailHint(snapshot);
+        SetResponse(hint);
+        if (!snapshot.IsFirstFailure || snapshot.QuietMode || !LocalTutor.IsWarm) return Task.CompletedTask;
+        return ConfirmAsync(snapshot, hint);
+    }
+
+    private async Task ConfirmAsync(DirectorContext snapshot, string hint)
+    {
+        using var pending = new CancellationTokenSource();
+        active = pending;
+        try
+        {
+            var result = await director.CoachAsync(snapshot with { FailureDetail = hint }, pending.Token);
+            if (!IsDisposed && !pending.IsCancellationRequested && result.IsCurrent(context(1, turnVersion).SceneKey, turnVersion)
+                && result.Text != null) SetResponse(result.Text);
+        }
+        finally { if (ReferenceEquals(active, pending)) active = null; }
+    }
+
+    internal void ShowSuccessBanner(string message)
+    {
+        InvalidateTurn();
+        SetResponse(message);
+    }
+
     private void Submit()
     {
         string question = ask.Text.Trim();

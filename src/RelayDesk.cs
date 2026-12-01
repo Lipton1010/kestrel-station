@@ -1,0 +1,321 @@
+namespace Kestrel;
+
+internal sealed class RelayDesk : Form
+{
+    internal static readonly GraderContract Relay = GraderContract.Relay("relay.not-test", "Relay not test", "Report whether the relay bypass is offline from relay_on.", "relay_on");
+    internal static readonly GraderContract Copper = GraderContract.Relay("relay.transfer", "Copper-line carrier interlock", "Bring the Auxiliary Relay Monitor online by checking whether the ridge copper line is clear to listen from line_locked.", "line_locked");
+    internal static readonly GraderContract Drum = GraderContract.Relay("relay.drum", "Fresh check · Test drum", "Report whether the test drum is open to inspection.", "drum_sealed");
+    internal const string Choice = "relay.bool-choice";
+    internal const string Refresher = "In relay_on = True, relay_on is the name and True is the built-in Boolean value. not relay_on evaluates to the opposite Boolean (False) without changing relay_on.";
+    private readonly RadioState state;
+    private readonly RadioRunner runner = new();
+    private readonly FieldDeskPanel tutor;
+    private readonly Action notebook, draftChanged;
+    private readonly TableLayoutPanel left = Stack(), right = Stack();
+    private readonly Label badge = Caption("");
+    private readonly Button mode;
+    private int beat;
+    private bool corrective, breaker, busy, passed, loading, firstFailure;
+    private TextBox editor = null!;
+    private GradeOutcome? last;
+    private GraderContract Contract => beat == 2 ? Relay : corrective ? Drum : Copper;
+    private string Exercise => beat == 1 ? Choice : Contract.ExerciseId;
+
+    internal RelayDesk(RadioState state, Action notebook)
+    {
+        this.state = state;
+        this.notebook = notebook;
+        Text = "Kestrel Station · Relay Diagnostics";
+        Font = new Font("Segoe UI", 11);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        StartPosition = FormStartPosition.CenterParent;
+        MinimumSize = new Size(780, 520);
+        BackColor = Color.FromArgb(18, 29, 31);
+        ForeColor = Color.FromArgb(231, 228, 210);
+        FieldTheme.UseDarkTitleBar(this);
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(16) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 47));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 53));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        Controls.Add(layout);
+        var nav = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
+        layout.Controls.Add(nav, 0, 0);
+        layout.SetColumnSpan(nav, 2);
+        mode = Button("Difficulty: " + state.DifficultyMode, ToggleMode);
+        nav.Controls.AddRange([badge, mode, Button("Skill map", Map), Button("Return to desk", Close)]);
+        var brief = ScrollPane(left);
+        layout.Controls.Add(brief, 0, 1);
+        layout.SetRowSpan(brief, 2);
+        layout.Controls.Add(ScrollPane(right), 1, 1);
+        tutor = new FieldDeskPanel((tier, ticket) => new(Exercise, ticket, [], editor?.Text ?? "", HelpTier: tier, QuietMode: state.QuietMode,
+            OutcomeKind: last?.Kind ?? GradeOutcomeKind.None, FailureDetail: last?.PlainEnglishNudge ?? "", IsFirstFailure: firstFailure, DifficultyMode: state.DifficultyMode),
+            _ => Help(), () => { state.QuietMode = !state.QuietMode; state.Save(); });
+        layout.Controls.Add(tutor, 1, 2);
+        beat = state.RelayMonitorUnlocked ? 4 : state.RelayNotPassed ? 3 : state.RelayChoiceAnswered ? 2 : 1;
+        var draftTimer = new System.Windows.Forms.Timer { Interval = 450 };
+        draftChanged = () => { draftTimer.Stop(); draftTimer.Start(); };
+        draftTimer.Tick += (_, _) => { draftTimer.Stop(); state.Save(); };
+        Disposed += (_, _) => draftTimer.Dispose();
+        FormClosing += (_, _) => { runner.Stop(); state.Save(); };
+        FormClosed += (_, _) => runner.Dispose();
+        var faces = new Dictionary<int, Font>();
+        void Fit()
+        {
+            int points = Math.Clamp((int)Math.Round(Math.Min(layout.ClientSize.Width / 1280.0, layout.ClientSize.Height / 720.0) * 11), 10, 25);
+            if (!faces.TryGetValue(points, out var face)) faces[points] = face = new Font("Segoe UI", points);
+            Font = face;
+            if (editor is { IsDisposed: false }) editor.Height = Font.Height * 6;
+        }
+        layout.ClientSizeChanged += (_, _) => Fit();
+        Disposed += (_, _) => { foreach (var face in faces.Values) face.Dispose(); };
+        Render();
+    }
+
+    private static TableLayoutPanel Stack() => new() { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, GrowStyle = TableLayoutPanelGrowStyle.AddRows, Padding = new Padding(8) };
+    private static Panel ScrollPane(Control content)
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        panel.Controls.Add(content);
+        void Wrap()
+        {
+            int width = Math.Max(80, panel.ClientSize.Width - content.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 12);
+            foreach (var label in content.Controls.OfType<Label>()) label.MaximumSize = new Size(width, 0);
+        }
+        panel.SizeChanged += (_, _) => Wrap();
+        content.ControlAdded += (_, _) => Wrap();
+        FieldTheme.UseDarkScrollBar(panel);
+        return panel;
+    }
+    internal static Button Button(string text, Action action)
+    {
+        var b = new DeskButton { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(41, 59, 61),
+            ForeColor = Color.WhiteSmoke, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(4), UseMnemonic = false };
+        b.Click += (_, _) => action();
+        return b;
+    }
+    internal static Label Caption(string text) => new() { Text = text, UseMnemonic = false, AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(4, 6, 4, 6) };
+    private void Help() { state.MarkHelp(Exercise); state.Save(); }
+    private void Map()
+    {
+        if (busy) return;
+        using var map = new SkillMapDialog(state);
+        if (map.ShowDialog(this) == DialogResult.Yes) Go(1);
+        else if (map.DialogResult == DialogResult.OK) notebook();
+    }
+    internal static string Starter(GraderContract c, string mode) => c.RequireVariableName + " = True\n" +
+        (c == Relay && mode == "Guided" ? "# Print whether the relay bypass is offline using not\n" : "");
+    private void ToggleMode()
+    {
+        if (busy) return;
+        string previous = state.DifficultyMode;
+        state.DifficultyMode = previous == "Guided" ? "Medium" : "Guided";
+        if (beat == 2 && editor.Text.ReplaceLineEndings("\n") == Starter(Relay, previous))
+            state.RelayDrafts.Remove(Exercise);
+        state.Save();
+        mode.Text = "Difficulty: " + state.DifficultyMode;
+        Render();
+    }
+    private void Go(int step)
+    {
+        mode.Enabled = true;
+        beat = step;
+        corrective = breaker = false;
+        passed = false;
+        last = null;
+        Render();
+    }
+    private void Badge() => badge.Text = $"Step {beat}/4   ·   Streak: {state.CurrentStreak}";
+    private void Render()
+    {
+        loading = true;
+        foreach (var column in new[] { left, right })
+            while (column.Controls.Count != 0) column.Controls[0].Dispose();
+        Badge();
+        left.Controls.Add(Caption("1. Booleans & Case   ·   2. Relay not Test   ·   3. Copper Interlock   ·   4. Recap"));
+        if (beat == 1) ChoicePage();
+        else if (beat == 4)
+        {
+            left.Controls.Add(Caption("SKILL MASTERED\nBooleans, Case Sensitivity & not"));
+            left.Controls.Add(Caption("Use True and False for yes/no decisions. not flips a truth value without changing the stored value."));
+            left.Controls.Add(Caption($"Current streak: {state.CurrentStreak}   ·   First-try streak: {state.FirstTryStreak}"));
+            right.Controls.Add(Caption("Auxiliary Relay Monitor · ONLINE\n\n" + RadioState.RelayClue));
+            right.Controls.Add(Button("Return to station desk", Close));
+            right.Controls.Add(Button("Open Skill Map", Map));
+            right.Controls.Add(Button("Practice again (keeps progress)", () => Go(1)));
+        }
+        else if (breaker) RenderBreaker();
+        else CodePage();
+        loading = false;
+        tutor.Sync();
+    }
+    private void ChoicePage()
+    {
+        left.Controls.Add(Caption("Boolean (bool)\nTrue and False represent yes and no. Python is case-sensitive: false raises NameError unless someone assigned that name."));
+        left.Controls.Add(Caption("relay_ready = \"False\"     or     relay_ready = False\n\nBoth print as False. Which value runs the branch below?\n\nif relay_ready:\n    print(\"Send signal\")"));
+        var why = Caption("");
+        var next = Button("Continue", () => Go(2));
+        next.Enabled = passed;
+        foreach (string answer in new[] { "Only the Boolean False", "Only the string \"False\"", "Both values" })
+            right.Controls.Add(Button(answer, () =>
+            {
+                bool correct = answer.StartsWith("Only the string");
+                why.Text = (correct ? "Correct. " : "Try again. ") + "The text looks identical in print. A nonempty string runs the if branch; the Boolean False skips it.";
+                if (correct)
+                {
+                    state.RelayChoiceAnswered = true;
+                    Pass();
+                }
+                else
+                {
+                    state.RecordExerciseFailure(Choice, GradeOutcomeKind.RequirementNotMet);
+                    tutor.ShowFirstFailureAsync(why.Text);
+                    passed = false;
+                }
+                next.Enabled = passed;
+                Badge();
+                state.Save();
+            }));
+        right.Controls.Add(why);
+        right.Controls.Add(next);
+    }
+
+    private void Pass()
+    {
+        passed = true;
+        state.RecordExercisePass(Exercise, true);
+        Badge();
+        tutor.ShowSuccessBanner($"✓ Correct · Streak: {state.CurrentStreak}");
+    }
+
+    private void CodePage()
+    {
+        var c = Contract;
+        left.Controls.Add(Caption(c.Title.ToUpperInvariant()));
+        if (beat == 2) left.Controls.Add(Caption(Refresher));
+        left.Controls.Add(Caption("Goal\n" + c.StatedGoal));
+        left.Controls.Add(Caption("Graded requirement\n" + c.StatedRequirement));
+        var readout = Caption("");
+        void Readout() => readout.Text = string.Join("\n\n", c.Cases.Select((test, i) =>
+        {
+            var row = last?.Readings.ElementAtOrDefault(i);
+            string physical = c != Relay ? "" : i == 0 ? " · relay energized" : " · bypass engaged";
+            return $"{test.Label}{physical}\nExpected {test.Expected}   ·   " + (row == null ? "Awaiting test" :
+                $"{(row.Passed ? "✓ Passed" : "✗ Check")}   ·   Received {row.Actual}");
+        }));
+        Readout();
+        left.Controls.Add(readout);
+        var hint = Caption("Look at the name holding the reading. Which operator computes its opposite?");
+        hint.Visible = false;
+        if (beat == 2)
+        {
+            left.Controls.Add(Button("Extra help", () => { hint.Visible = !hint.Visible; if (hint.Visible) Help(); }));
+            left.Controls.Add(hint);
+        }
+        editor = new DeskTextBox { Multiline = true, AcceptsReturn = true, AcceptsTab = true, WordWrap = false, ScrollBars = ScrollBars.Both,
+            Dock = DockStyle.Top, Height = Font.Height * 6, BackColor = BackColor, ForeColor = ForeColor, AccessibleName = "Python draft",
+            Text = state.RelayDrafts.GetValueOrDefault(Exercise, Starter(c, state.DifficultyMode)).ReplaceLineEndings(Environment.NewLine) };
+        FieldTheme.UseDarkScrollBar(editor);
+        right.Controls.Add(editor);
+        var feedback = Caption(last?.PlainEnglishNudge ?? "");
+        var trace = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Top,
+            Height = Font.Height * 6, Visible = false, BackColor = BackColor, ForeColor = ForeColor };
+        var details = Button("Show Python traceback", () => trace.Visible = !trace.Visible);
+        details.Visible = false;
+        var next = Button("Continue", () => Go(beat + 1));
+        next.Enabled = passed;
+        var drill = Button("Try a short corrective drill", () =>
+        {
+            if (busy) return;
+            Help();
+            corrective = true;
+            passed = false;
+            last = null;
+            breaker = true;
+            Render();
+        });
+        drill.Visible = c == Copper && state.AttemptedWithMistakeOrHelp.Contains(c.ExerciseId);
+        async Task Check()
+        {
+            if (busy) return;
+            busy = true;
+            editor.ReadOnly = true;
+            next.Enabled = mode.Enabled = false;
+            feedback.Text = "Testing both states…";
+            try
+            {
+                var grade = await StationGrader.CheckAsync(runner, c, editor.Text);
+                if (IsDisposed || Disposing) return;
+                last = grade;
+                passed = grade.Kind == GradeOutcomeKind.Passed;
+                if (passed)
+                {
+                    if (beat == 2) state.RelayNotPassed = true;
+                    else
+                    {
+                        if (corrective) state.RelayCorrectiveDone = true;
+                        else state.RelayTransferPassed = true;
+                        state.UnlockRelayMonitor(corrective ? "corrective" : "independent");
+                    }
+                    Pass();
+                }
+                else
+                {
+                    firstFailure = !state.AttemptedWithMistakeOrHelp.Contains(Exercise);
+                    state.RecordExerciseFailure(Exercise, grade.Kind);
+                    _ = tutor.ShowFirstFailureAsync(grade.PlainEnglishNudge);
+                }
+                feedback.Text = grade.Kind == GradeOutcomeKind.PythonError ?
+                    $"Line {grade.LearnerLine} · {grade.ErrorType}: {grade.ErrorMessage}\n{grade.PlainEnglishNudge}" :
+                    passed && beat == 3 ? "✓ Relay Monitor Online\n" + RadioState.RelayClue : grade.PlainEnglishNudge;
+                trace.Visible = false;
+                trace.Text = grade.Traceback.ReplaceLineEndings(Environment.NewLine);
+                details.Visible = trace.TextLength > 0;
+                Highlight(editor, grade.LearnerLine);
+                next.Enabled = passed;
+                drill.Visible = c == Copper && !passed && state.AttemptedWithMistakeOrHelp.Contains(Exercise);
+                Readout();
+                Badge();
+                state.Save();
+            }
+            finally { busy = false; if (!IsDisposed) { editor.ReadOnly = false; mode.Enabled = true; } }
+        }
+        editor.TextChanged += (_, _) =>
+        {
+            if (loading) return;
+            state.RelayDrafts[Exercise] = editor.Text;
+            draftChanged();
+            passed = next.Enabled = false;
+            last = null;
+            feedback.Text = "";
+            trace.Visible = details.Visible = false;
+            Readout();
+        };
+        editor.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; _ = Check(); } };
+        right.Controls.Add(Button("Run & Check", () => _ = Check()));
+        right.Controls.Add(feedback);
+        right.Controls.Add(details);
+        right.Controls.Add(trace);
+        right.Controls.Add(drill);
+        right.Controls.Add(next);
+    }
+
+    private void RenderBreaker()
+    {
+        left.Controls.Add(Caption("Breaker practice · Predict the opposite Boolean before testing a new circuit."));
+        mode.Enabled = false;
+        right.Controls.Add(Caption("breaker_closed = True\nPredict not breaker_closed. The stored breaker reading stays True."));
+        var feedback = Caption("");
+        right.Controls.Add(Button("True", () => feedback.Text = "Try again. The opposite of True is False."));
+        right.Controls.Add(Button("False", () => { breaker = false; mode.Enabled = true; Render(); }));
+        right.Controls.Add(feedback);
+    }
+    internal static void Highlight(TextBox box, int? line)
+    {
+        if (line is not > 0 || line > box.Lines.Length) return;
+        box.Focus();
+        box.Select(box.GetFirstCharIndexFromLine(line.Value - 1), box.Lines[line.Value - 1].Length);
+        box.ScrollToCaret();
+    }
+}

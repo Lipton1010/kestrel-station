@@ -55,6 +55,13 @@ internal static class FieldDeskCheck
         OpeningProbe[] scenarios =
         [
             new("buffered hail", contact, "echo", "print(\"Anyone there?\")"),
+            new("lowercase boolean", "relay.not-test", "boolean-case", "print(false)", ExpectedText: "Python is case-sensitive"),
+            new("first failed second state", "relay.not-test", "first-failure", "print(False)", ExpectedText: "relay_on = False"),
+            new("two relay states", "relay.not-test", "relay", Question: "What should I try next?"),
+            new("direct Boolean expression", "relay.not-test", "concept", Question: "Does not need a prior variable?", ExpectedText: "print(not True)"),
+            new("negation and assignment", "relay.not-test", "concept", Question: "Does not relay_on change the variable?", ExpectedText: "still holds True"),
+            new("truthy string", "relay.transfer", "concept", Question: "How does a string behave in an if condition?", ExpectedText: "lamp_lit"),
+            new("printing arithmetic", "relay.not-test", "concept", Question: "Can I print an arithmetic expression?", ExpectedText: "reading + 1"),
             new("unterminated string", contact, "syntax", "print(\"Kestrel, do you read?)"),
             new("missing variable", op, "name", "print(next_requst)"),
             new("comment-only starter", date, "comment", "# Example: print(\"Your words\")"),
@@ -119,6 +126,11 @@ internal static class FieldDeskCheck
                 output, error, string.Join(", ", checks.Select(c => $"{c.Key}: {c.Passed}")),
                 checks.Where(c => c.Passed == false).Select(c => c.Key).ToArray(),
                 LessonLevel: probe.Scene.StartsWith("radio.route", StringComparison.Ordinal) ? 2 : 0);
+            if (probe.Expected == "first-failure")
+            {
+                var grade = await StationGrader.CheckAsync(runner, RelayDesk.Relay, probe.Source).ConfigureAwait(false);
+                context = context with { OutcomeKind = grade.Kind, IsFirstFailure = true, FailureDetail = grade.PlainEnglishNudge, MasteryStreak = 4, DifficultyMode = "Medium" };
+            }
             var fixedCard = FieldDirector.FixedHint(context);
             bool cold = !LocalTutor.IsWarm;
             var reply = probe.Question == null

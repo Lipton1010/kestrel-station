@@ -4,7 +4,8 @@ namespace Kestrel;
 
 internal sealed record DirectorContext(string SceneKey, int TurnVersion, string[] UnlockedEvidence,
     string SourceCode = "", string Output = "", string Error = "", string ChecksSummary = "", string[]? FailedChecks = null,
-    string Prediction = "", int HelpTier = 1, int MasteryStreak = 0, bool QuietMode = false, int LessonLevel = 0);
+    string Prediction = "", int HelpTier = 1, int MasteryStreak = 0, bool QuietMode = false, int LessonLevel = 0,
+    GradeOutcomeKind OutcomeKind = GradeOutcomeKind.None, string FailureDetail = "", bool IsFirstFailure = false, string DifficultyMode = "Guided");
 
 internal sealed record DirectorCard(string Id, string Text);
 
@@ -178,6 +179,7 @@ internal sealed class FieldDirector
         "season.practice" => Practice,
         "season.finale" => Finale,
         "season.complete" => Complete,
+        _ when scene.StartsWith("relay.") => new("relay", "What changes when the input flips?", "Use the Boolean value supplied by the station. Check the result for both input states.", "If storm_watch is True, not storm_watch evaluates to False. The stored storm_watch value stays True."),
         _ => Contact
     };
 
@@ -188,6 +190,11 @@ internal sealed class FieldDirector
         if (c.SceneKey == "season.loop" && (Contains(c.Error, "IndentationError") || Contains(c.Error, "TabError"))) return Loop;
         if (c.SceneKey == "season.finale" && Failed("findings")) return Findings;
         if (c.SceneKey == "season.finale" && Failed("endings")) return Endings;
+        if (Regex.IsMatch(c.Error, @"(?m)^NameError: name '(false|true)' is not defined"))
+        {
+            string hint = RadioDesk.ExplainPythonError(c.Error);
+            return new("boolean-case", hint, hint, hint);
+        }
         if (Contains(c.Error, "NameError")) return Name;
         if (Contains(c.Error, "SyntaxError") || Contains(c.Error, "IndentationError") || Contains(c.Error, "TabError")) return Syntax;
         if (c.Error.Length != 0) return Error;
@@ -203,10 +210,19 @@ internal sealed class FieldDirector
         };
     }
 
+    internal static string ImmediateFirstFailHint(DirectorContext c) =>
+        c.FailureDetail.Length > 0 ? c.FailureDetail : c.OutcomeKind == GradeOutcomeKind.PythonError
+        ? RadioDesk.ExplainPythonError(c.Error) : Observe(c).Nudge;
+
     internal static DirectorCard FixedHint(DirectorContext context) => TaskCard(context.SceneKey).At(context.HelpTier);
 
     internal Task<DirectorReply> CoachAsync(DirectorContext c, CancellationToken token, bool unsolicited = false)
     {
+        if (c.IsFirstFailure && c.OutcomeKind is GradeOutcomeKind.PythonError or GradeOutcomeKind.RequirementNotMet)
+        {
+            var card = new DirectorCard("first-failure", ImmediateFirstFailHint(c));
+            return ChooseAsync(c, [card], card.Text, card, token);
+        }
         if (token.IsCancellationRequested || unsolicited && (c.QuietMode || c.MasteryStreak >= 2))
             return Task.FromResult(new DirectorReply(c.SceneKey, c.TurnVersion, null, null, [],
                 new FieldSelection(0, null, "", 0, false, false, token.IsCancellationRequested, null)));
@@ -238,6 +254,19 @@ internal sealed class FieldDirector
         var task = TaskCard(c.SceneKey).At(2);
         var observation = Observe(c).At(2);
         bool Is(string pattern) => Regex.IsMatch(question, pattern, RegexOptions.IgnoreCase);
+        string? concept = Is(@"\bnot\b.*\b(mutate|change|overwrite|reassign|store|modify)\b") ?
+            "Good connection. With storm_watch = True, not storm_watch computes False. The name storm_watch still holds True until you assign another value." :
+            Is(@"\b(not|false|true)\b.*\b(variable|name|assign|directly|itself)\b|\b(need|require|assign|declare)\b.*\bvariable\b.*\b(not|false|true)\b") ?
+            "Yes, you can use the built-in Booleans directly. print(not True) works, as does print(not (5 > 3)). A variable like wind_clear = True lets you reuse a reading." :
+            Is(@"\b(if|condition|truthiness)\b.*\b(variable|false|string)\b|\b(variable|false|string)\b.*\b(if|condition|truthiness)\b|""False"".*\bFalse\b") ?
+            "That connects values to decisions. With lamp_lit = \"False\", an if condition runs because the string has characters. With lamp_lit = False, it skips that branch." :
+            Is(@"\b(print|variable)\b.*\b(arithmetic|expression|add|subtract|math)\b|\b(arithmetic|expression)\b.*\bprint\b") ?
+            "Yes. print(reading + 1) computes and prints a new result while reading keeps its stored value." : null;
+        if (concept != null)
+        {
+            var card = new DirectorCard("concept", concept + " Back at this desk: " + task.Text);
+            return ChooseAsync(c, [card], question, card, token);
+        }
         bool guidance = Is(@"^\s*(?:(?:i['’]m|i am) stuck[,.! ]*)?(?:what(?:['’]s| is)? next|what (?:should|do|can) i (?:do|try|change)(?: next| now)?|what does the station want|which (?:choice|option) (?:is (?:the )?right(?: one)?|should i (?:pick|choose))|i don['’]t understand what this decision is asking me|how (?:should|do|can) i compare (?:the|this) evidence)\s*[?!.]*\s*$")
             || Is(@"^\s*(?:i['’]m|i am) stuck[.! ]*$");
         bool whyQuestion = c.SceneKey is "radio.contact" or "radio.date" &&

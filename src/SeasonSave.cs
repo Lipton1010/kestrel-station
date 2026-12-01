@@ -82,7 +82,7 @@ public sealed partial class RadioState
         "The station plate reads FIELD STATION · CLOSED 2011.",
         Stage >= 1 ? "The station replied: Kestrel Station receiving. Identify yourself." : "",
         Stage >= 3 ? "The station replied: Night log. 14 November 1998." : "",
-        RouteEvidence, RouteEnding,
+        RelayMonitorUnlocked ? RelayClue : "", RouteEvidence, RouteEnding,
         SeasonStep > 0 ? SeasonStory.Opening(Route, RouteFirstChoice) : "",
         SeasonStep > 0 ? SeasonStory.Corroboration(Route, RouteEvidence, SeasonKnown) : "",
         SeasonRegister.Length != 0 ? SeasonStory.RegisterEntry(SeasonRegister) ?? "" : "",
