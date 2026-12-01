@@ -8,6 +8,12 @@ namespace Kestrel;
 public sealed partial class RadioState
 {
     private const int SaveVersion = 1;
+    internal const string BufferedHail = "Anyone there?";
+    internal const string BrassPlate = "BRASS PLATE · CALL SIGN: KESTREL-4 · FIELD STATION CLOSED 2011";
+    internal const string NightLog = "NIGHT LOG · LAST STAMPED ENTRY: 14 NOV 1998 · BLANK LINE WAITING FOR TONIGHT'S DATE";
+    internal const string SignalMeter = "CARRIER METER · LIVE HUM ON 146.5 MHz · BUFFERED CALL: \"Anyone there?\"";
+    internal static readonly string[] DeskItems = ["Brass plate", "Night log", "Signal meter"];
+    private static readonly string[] DeskCards = [BrassPlate, NightLog, SignalMeter];
     private const string ContactReply = "Kestrel Station receiving. Identify yourself.";
     private const string DateReply = "Night log. 14 November 1998.";
     private const RegexOptions PhraseOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
@@ -73,8 +79,11 @@ public sealed partial class RadioState
     public int RouteStep => _data.RouteStep;
     public string RadioTool => _data.RadioTool;
     public string RouteEvidence => _data.RouteEvidence;
-    internal string LatestRadioReply => RouteEvidence.Length > 0 ? RouteEvidence : Stage switch
+    internal const string GapReply = "Thirteen years before the brass plate says Kestrel Station closed, yet a carrier is live tonight. As you mark 13 in the log margin, two circuits wake at once: a woman’s voice on copper and the paper archive drum turning.";
+    internal const string EchoReply = "Static repeats the buffered hail ‘Anyone there?’";
+    internal string LatestRadioReply => RouteEnding.Length > 0 ? RouteEnding : RouteEvidence.Length > 0 ? RouteEvidence : Stage switch
     {
+        >= 3 when DateGapDeduced && !_data.DateGapSkipped && RouteStep == 0 => GapReply,
         >= 3 => DateReply,
         >= 1 => ContactReply,
         _ => ""
@@ -94,12 +103,19 @@ public sealed partial class RadioState
     };
     public string RoutePrompt => (Route, RouteStep) switch
     {
-        ("operator", 1) => "The operator on the line gives her name: Iris. She has time for one answer. Predict which line Python will send. Then send next_request, or rewrite next_request to ask whose voice gave the call sign.",
-        ("archive", 1) => "The drum has time for one page. Predict which line Python will send. Then print next_request, or rewrite next_request to ask for the final sign-off.",
+        ("operator", 1) => "The operator gives her name: Iris. She has time for one answer. Send the newer request about her location, or ask whose voice gave the call sign. Compare the request you want her to hear with your actual output.",
+        ("archive", 1) => "The drum has time for one page. Send the newer request for the maintenance record, or ask for the final sign-off. Compare the page you want with the request Python actually sends.",
         ("operator", 2) => "Iris: You can send this to dispatch, even with the recorded man’s voice on the line. Or ground the valley speaker. I’ll still have you on the headphones for a second.",
         ("archive", 2) => "The cover sheet bears three home addresses. Publish the packet so former crew can challenge it, or seal it so only the custodian can open it.",
         (_, 3) => _data.RouteLead,
         _ => "A woman asks, “Can somebody stay with me?” A paper drum starts turning. Your switch can catch one signal. Listen to her and the page rolls past. Catch the page and her call drops."
+    };
+    internal string ExerciseStarter => Stage switch
+    {
+        0 or 1 => $"print(\"{BufferedHail}\")",
+        2 => "# Example: print(\"Your words\")",
+        _ when RouteStep == 1 => RouteStarter,
+        _ => RadioTool
     };
     public string RouteStarter => RouteScript(Route, repaired: false);
     public string RouteHint => RouteScript(Route, repaired: true);
@@ -116,6 +132,52 @@ public sealed partial class RadioState
         return request.Length == 0 ? "" :
             $"previous_request = \"What is today's date?\"\nnext_request = \"{request}\"\nprint({printed})";
     }
+    public bool DateGapDeduced => _data.DateGapDeduced ?? Stage == 3;
+    internal bool DateGapPending => Stage == 3 && RouteStep == 0 && !DateGapDeduced && !_data.DateGapSkipped;
+    internal bool QuietMode { get => _data.QuietMode; set => _data.QuietMode = value; }
+
+    internal string SceneKey => Stage switch
+    {
+        0 => "radio.contact",
+        1 => "radio.continue",
+        2 => "radio.date",
+        _ when DateGapPending => "radio.discrepancy",
+        _ when RouteStep == 0 => "radio.choice",
+        _ when RouteStep == 3 => "radio.checkpoint",
+        _ when RouteStep == 2 => Route == "archive" ? "radio.decision.archive" : "radio.decision",
+        _ => "radio.route." + Route
+    };
+
+    internal string Inspect(int item)
+    {
+        _data.InspectedDesk |= 1 << item;
+        return DeskCards[item];
+    }
+
+    internal bool WasInspected(int item) => (_data.InspectedDesk & (1 << item)) != 0;
+
+    internal string[] InspectedEvidence => DeskCards.Where((_, i) => (_data.InspectedDesk & (1 << i)) != 0).ToArray();
+
+    internal string[] OpeningEvidence => [.. InspectedEvidence, .. new[]
+    {
+        Stage >= 1 ? "The station replied: " + ContactReply : "",
+        Stage >= 3 ? "The station replied: " + DateReply : "",
+        RouteEvidence, RouteEnding
+    }.Where(text => text.Length > 0)];
+
+    internal bool CheckDateGap(string answer)
+    {
+        if (!DateGapPending || !int.TryParse(answer.Trim(), out int gap) || gap != 2011 - 1998) return false;
+        _data.DateGapDeduced = true;
+        AddTransmission(answer.Trim(), GapReply);
+        return true;
+    }
+
+    internal void SkipDateGap()
+    {
+        if (DateGapPending) _data.DateGapSkipped = true;
+    }
+
     public bool SoundMuted { get => _data.SoundMuted; set => _data.SoundMuted = value; }
     public bool MusicMuted { get => _data.MusicMuted; set => _data.MusicMuted = value; }
     public bool HasSave { get; private set; }
@@ -167,6 +229,8 @@ public sealed partial class RadioState
         return new RadioState(path, new SaveData { Version = SaveVersion });
     }
 
+    internal string SavePath => _path;
+
     public void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
@@ -183,7 +247,9 @@ public sealed partial class RadioState
         }
         finally
         {
-            File.Delete(temporary);
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -208,8 +274,16 @@ public sealed partial class RadioState
                 ? "A line starting with # is a comment and sends nothing. Write two print() lines below the example, without #, and run again."
                 : "The radio received no words. Print a message and run it again.";
 
+        if (DateGapPending)
+            return CheckDateGap(result.Output) ? GapReply
+                : "Compare the two years. Send their difference or skip to the incoming signals.";
+
         if (Stage < 2)
         {
+            if (Stage == 0 && !HasChangedHail(lines))
+                return SpokenWord.IsMatch(result.Output)
+                    ? "Static repeats the buffered hail ‘Anyone there?’ — no reply. Inspect the brass plate and change the words between the quotes."
+                    : "The radio needs words to transmit. Try printing a short greeting.";
             if (!SpokenWord.IsMatch(result.Output))
                 return "The radio needs words to transmit. Try printing a short greeting.";
             _data.LastWorking = source;
@@ -264,6 +338,7 @@ public sealed partial class RadioState
         if (Stage == 2)
         {
             _data.Stage = 3;
+            _data.DateGapDeduced = false;
             _data.RadioTool = source;
             AddTransmission(output, DateReply);
         }
@@ -283,7 +358,7 @@ public sealed partial class RadioState
 
     public void ChooseRoute(string route)
     {
-        if (Stage != 3 || RouteStep != 0 || route is not ("operator" or "archive"))
+        if (Stage != 3 || RouteStep != 0 || DateGapPending || route is not ("operator" or "archive"))
             return;
 
         _data.Route = route;
@@ -348,10 +423,44 @@ public sealed partial class RadioState
         return RouteEvidence;
     }
 
+    internal static (string Key, string Label, bool? Passed)[] Checks(string scene, RunResult? result, bool freshReading = false)
+    {
+        bool? clean = result == null || result.Stopped ? null : result.Success;
+        string[] lines = clean == true ? result!.Output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) : [];
+        bool? Test(bool pass) => clean.HasValue ? clean.Value && pass : null;
+        return scene switch
+        {
+            "radio.contact" =>
+            [
+                ("words", "Python runs cleanly and prints words", Test(lines.Any(line => SpokenWord.IsMatch(line)))),
+                ("hail", "Replaces the stale buffer (“Anyone there?”) with your own hail", Test(HasChangedHail(lines)))
+            ],
+            "radio.date" =>
+            [
+                ("lines", "Prints 2 separate lines", Test(lines.Length == 2)),
+                ("identity", "One line identifies you (name, role, or Kestrel-4)", Test(lines.Any(IsIdentity))),
+                ("date", "The other line asks for the station’s current date", Test(lines.Any(IsDateRequest)))
+            ],
+            "radio.route.operator" or "radio.route.archive" =>
+            [
+                ("clean", "Script runs cleanly", clean),
+                ("new", "Sends a new request instead of the old date question", Test(lines.Any(line => SpokenWord.IsMatch(line)) && !lines.Any(IsDateRequest))),
+                ("reading", "Earns a fresh reading from the circuit", Test(freshReading))
+            ],
+            "radio.discrepancy" => [("gap", "Finds the difference between the two years", Test(freshReading))],
+            _ => []
+        };
+    }
+
+    private static bool HasChangedHail(string[] lines) =>
+        lines.Any(line => SpokenWord.IsMatch(line) &&
+            !NormalizeWords(line).TrimEnd('?', '.', '!', ' ').Equals("Anyone there", StringComparison.OrdinalIgnoreCase));
+
     private static bool IsIdentity(string line)
     {
         line = NormalizeWords(line).Trim();
         if (QuestionOrRequest.IsMatch(line)) return false;
+        if (Regex.IsMatch(line, @"^Kestrel[- ]?4[.!]?$", PhraseOptions)) return true;
         var identity = Identity.Match(line);
         if (identity.Success)
         {
@@ -394,6 +503,10 @@ public sealed partial class RadioState
         public bool MusicMuted { get; set; }
         public int Version { get; set; }
         public int Stage { get; set; }
+        public int InspectedDesk { get; set; }
+        public bool? DateGapDeduced { get; set; }
+        public bool DateGapSkipped { get; set; }
+        public bool QuietMode { get; set; }
         public string Draft { get; set; } = "print(\"Anyone there?\")";
         public string LastWorking { get; set; } = "";
         public string FirstScript { get; set; } = "";

@@ -33,7 +33,8 @@ internal static class SeasonAcceptance
         Require(SeasonStory.RecordObject("ISSUED bus fare").Mark == 0 && SeasonStory.RecordObject("PUNCHED staff pass").Mark == 1
             && SeasonStory.RecordObject("UNMATCHED dock half").Mark == 2 && SeasonStory.RecordObject("ISSUED spare launch fare").Mark == 0,
             "The blotter objects do not show an intact corner versus a punched hole.");
-        Require(!(await Try(SeasonExercise.Register, "print('D8')", "D8")).Passed,
+        var hardcoded = await Try(SeasonExercise.Register, "print('D8')", "D8");
+        Require(!hardcoded.Passed && hardcoded.Tests["clean"] && !hardcoded.Tests["changed"],
             "An unchanging register script passed the new input test.");
         Require((await Try(SeasonExercise.Register, "register = input()\nprint(register)", "D8")).Passed,
             "An editable input script failed to request the correct register.");
@@ -583,6 +584,9 @@ internal static class SeasonAcceptance
             ("Where are you transmitting from tonight?", D, "place", "ridge relay hut"),
             ("Is the hut clock right?", D, "time", "clock"),
             ("Who are you?", D, "name", "Iris Vale"),
+            ("Were you at the hut during the all-clear?", D, "all-clear-hut", "copper phone"),
+            ("Were you at the hut while the all-clear was playing?", D, "all-clear-hut", "copper phone"),
+            ("Who said hut empty?", D, "hal", "coughed twice"),
             ("What is on the draining board?", D, "mug", "chipped"),
             ("Did you leave by water?", D, "ferry", "aboard"),
             ("Who coughed before hut empty?", D, "hal", "Hal"),

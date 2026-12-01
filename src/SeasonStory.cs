@@ -228,7 +228,7 @@ internal static class SeasonStory
     public static string RidgeHandoff(string route, bool first) => (route, first) switch
     {
         ("operator", true) => "Iris is sorting the drawers at the ridge hut. “Ring the copper extension when you need me. I’ll be by the phone.”",
-        ("operator", false) => "Iris leaves the annex to finish cataloguing at the ridge hut. “Ring the copper extension when you need me. I’ll be by the phone.”",
+        ("operator", false) => "Iris leaves the records annex for the ridge relay hut to finish cataloguing. Before she goes, she taps the extension on Ada’s desk. “Ring this when you need me. I’ll answer on the copper phone at the hut.”",
         _ => ""
     };
 
@@ -777,9 +777,9 @@ internal static class SeasonStory
             return new("No. I wasn’t in the van. Mum took the three of them down without me.", IrisKind.Correction, "not-on-van", false);
         if (Re(@"^\s*(was|is|were)\b.*\bhut\b.*\bempty\b") || Re(@"^\s*(was|is|were)\b.*\bempty\b.*\bhut\b"))
             return new("No. I was in it, on the phone. Whoever said otherwise wasn’t there.", IrisKind.Correction, "hut-not-empty", false);
-        if (Re(@"^were you (?:still )?(?:at|in|inside) the (?:ridge )?hut (?:when|as) (?:the )?all[- ]clear (?:went out|sounded|was broadcast)\?$"))
+        if (Re(@"^were you (?:still )?(?:at|in|inside) the (?:ridge )?hut (?:when|as|while|during) (?:the )?all[- ]clear(?: (?:went out|sounded|was broadcast|was playing|played))?\?$"))
             return new("Yes. I was still in the hut, on the copper phone. The all-clear went out while I was talking.", IrisKind.Direct, "all-clear-hut", false);
-        if (Re(@"^who (?:said|gave|called|read|spoke) (?:the )?(?:all[- ]clear|[""“]hut empty[.!""”]*)\?$"))
+        if (Re(@"^who (?:said|gave|called|read|spoke) (?:the )?(?:all[- ]clear|[""“]?hut empty[.!""”]*)\?$"))
             return new("That’s Hal. He always coughed twice before he said it. I went to his funeral in 2010.", IrisKind.Direct, "hal", false);
 
         if (Re(@"^did (?:the )?(?:ferry |boat )?pilot (?:hesitate|pause|wait)(?: (?:before |when )(?:docking|landing|boarding|he docked|he landed|he let you aboard))?\?$") ||
@@ -1133,10 +1133,14 @@ internal static class SeasonStory
     /// Validates the four finale runs (clue × choice, each run's non-empty output lines). Null when it passes. The seeded
     /// title and opening are acceptable; the generic r0/r1 placeholder title is still refused.
     /// </summary>
-    public static string? FinaleProblem(IReadOnlyList<(string Clue, string Choice, string[] Lines)> runs)
+    public static string? FinaleProblem(IReadOnlyList<(string Clue, string Choice, string[] Lines)> runs, IDictionary<string, bool>? tests = null)
     {
         var endings = new Dictionary<(string, string), string>();
         var findings = new Dictionary<(string, string), string>();
+        if (tests != null) tests["opening"] = runs.All(run => run.Lines.Length >= 2 &&
+            Wordy(run.Lines[0]) && Wordy(run.Lines[1]) &&
+            run.Lines[0] != "Someone Else's Desk" && run.Lines[1] != "An unlabelled drawer clicks open.");
+        string? incompleteFinding = null, incompleteEnding = null;
         // An unfinished script prints only its input() prompts where the finding and ending belong.
         foreach (var (clue, choice, lines) in runs)
         {
@@ -1154,20 +1158,25 @@ internal static class SeasonStory
             findings[(clue, choice)] = prompts.Length == 2
                 ? string.Join("\n", lines[(prompts[0] + 1)..prompts[1]]) : AfterPrompt(lines[^2]);
             if (!Wordy(findings[(clue, choice)]))
-                return $"{test}, Python did not print a clue finding. Check what your tool returns for that clue.";
+                incompleteFinding ??= $"{test}, Python did not print a clue finding. Check what your tool returns for that clue.";
             if (!Wordy(endings[(clue, choice)]))
-                return $"{test}, Python did not print an ending. Write an ending for that decision.";
+                incompleteEnding ??= $"{test}, Python did not print an ending. Write an ending for that decision.";
         }
         foreach (string clue in runs.Select(r => r.Clue).Distinct())
         {
             var byChoice = runs.Where(r => r.Clue == clue).Select(r => endings[(r.Clue, r.Choice)]).ToArray();
             if (byChoice.Length > 1 && byChoice.Distinct().Count() == 1)
-                return $"With clue “{clue}”, decisions 1 and 2 printed the same ending. Give each decision its own ending.";
+                incompleteEnding ??= $"With clue “{clue}”, decisions 1 and 2 printed the same ending. Give each decision its own ending.";
         }
         foreach (var group in runs.GroupBy(r => r.Choice))
             if (group.Select(r => findings[(r.Clue, r.Choice)]).Distinct().Count() == 1)
-                return $"For decision {group.Key}, “{group.First().Clue}” and “{group.Last().Clue}” printed the same finding. Check that your tool handles both test clues.";
-        return null;
+                incompleteFinding ??= $"For decision {group.Key}, “{group.First().Clue}” and “{group.Last().Clue}” printed the same finding. Check that your tool handles both test clues.";
+        if (tests != null)
+        {
+            tests["findings"] = incompleteFinding == null;
+            tests["endings"] = incompleteEnding == null;
+        }
+        return incompleteFinding ?? incompleteEnding;
     }
 
     private static string AfterPrompt(string line) => line.LastIndexOf("? ", StringComparison.Ordinal) is int prompt && prompt >= 0

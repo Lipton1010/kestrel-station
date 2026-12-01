@@ -45,6 +45,23 @@ public sealed partial class RadioState
             SeasonDisposition == "on air", SeasonMysteryTitle, true) : ""
     }.Where(text => !string.IsNullOrWhiteSpace(text)));
 
+    internal string SeasonSceneKey => SeasonStep switch
+    {
+        SeasonExercise.Register => "season.register",
+        SeasonExercise.Checker => "season.checker",
+        SeasonExercise.Attribution => SeasonCaseClosed ? "season.case-closed" : "season.attribution",
+        SeasonExercise.Loop => SeasonLoopReceipt.Length != 0 ? "season.pairing-handoff" : "season.loop",
+        SeasonExercise.Function => "season.function",
+        SeasonExercise.Disposition => SeasonReading.Length != 0 ? "season.disposition" : "season.reading",
+        SeasonExercise.Practice => "season.practice",
+        SeasonExercise.Finale => "season.finale",
+        _ => "season.complete"
+    };
+
+    internal string[] SeasonDirectorEvidence() => [.. CaseCards(),
+        .. SeasonStory.Strips(SeasonReplays).Split("\n\n", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+        .. SeasonStory.ParseQuestions(SeasonQuestions).Select(q => $"{q.Question} {q.Answer}")];
+
     internal (string Step, string Question) SeasonResume => SeasonStep switch
     {
         SeasonExercise.Register => ("Case 02 · The records room", "Which number opens the register?"),

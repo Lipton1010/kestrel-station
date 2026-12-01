@@ -105,6 +105,7 @@ internal static class SeasonExercise
     {
         public IReadOnlyList<(string Record, string Verdict)> RecordVerdicts { get; init; } = [];
         public string Diagnostic { get; init; } = "";
+        public IReadOnlyDictionary<string, bool> Tests { get; init; } = new Dictionary<string, bool>();
         public string EvidencePin { get; init; } = "";
     }
 
@@ -118,7 +119,8 @@ internal static class SeasonExercise
         var output = new StringBuilder();
         var verdicts = new List<(string Record, string Verdict)>();
         string stdout = "";
-        Check Result(bool passed, string message) => new(passed, output.ToString(), message) { RecordVerdicts = verdicts };
+        var tests = new Dictionary<string, bool>();
+        Check Result(bool passed, string message) => new(passed, output.ToString(), message) { RecordVerdicts = verdicts, Tests = tests };
 
         async Task<(string[] Lines, Check? Error)> Run(string code, string label, params string[] values)
         {
@@ -171,20 +173,26 @@ internal static class SeasonExercise
         {
             if (string.IsNullOrWhiteSpace(input)) return Result(false, "Enter the register number shown in Desk evidence.");
             string changed = input.Equals("TEST-7", StringComparison.OrdinalIgnoreCase) ? "TEST-8" : "TEST-7";
-            string firstLine = "";
-            foreach (string value in new[] { input, changed })
+            var (original, firstError) = await Run(source, $"Input: {input}", input).ConfigureAwait(false);
+            if (firstError != null) return firstError;
+            tests["clean"] = CleanLine(original, stdout, input);
+            var (varied, changedError) = await Run(source, $"Input: {changed}", changed).ConfigureAwait(false);
+            if (changedError != null) return changedError;
+            tests["read"] = original.Any(line => line.Contains(input, StringComparison.OrdinalIgnoreCase)) &&
+                varied.Any(line => line.Contains(changed, StringComparison.OrdinalIgnoreCase)) && !original.SequenceEqual(varied);
+            tests["changed"] = tests["read"] && CleanLine(varied, stdout, changed);
+            tests["register"] = tests["clean"] && tests["changed"] && string.Equals(input, registerId, StringComparison.OrdinalIgnoreCase);
+            if (!tests["clean"])
+                return Result(false, $"Print one line containing the received value, {input}.");
+            if (!tests["changed"])
+                return Result(false, $"The desk changed the input to {changed}. Print the value returned by input().");
+
+            static bool CleanLine(string[] lines, string raw, string value)
             {
-                var (lines, error) = await Run(source, $"Input: {value}", value).ConfigureAwait(false);
-                if (error != null) return error;
-                string line = stdout.ReplaceLineEndings("\n");
+                string line = raw.ReplaceLineEndings("\n");
                 if (line.EndsWith('\n')) line = line[..^1];
-                if (lines.Length != 1 || line.Contains('\n'))
-                    return Result(false, $"Print one line for input {value}. That line needs to contain the received value.");
-                if (!line.Contains(value, StringComparison.OrdinalIgnoreCase))
-                    return Result(false, $"The output line is missing {value}. Include the value returned by input().");
-                if (value == input) firstLine = lines[0];
-                else if (firstLine == lines[0])
-                    return Result(false, $"The desk changed the input to {value}, but the output stayed the same. Use the value returned by input().");
+                return !line.Contains('\n') && lines.Length == 1 &&
+                    lines[0].Contains(value, StringComparison.OrdinalIgnoreCase);
             }
             if (!string.Equals(input, registerId, StringComparison.OrdinalIgnoreCase))
                 return Result(false, $"The reader received {input}. Ada finds no register with that number here. " +
@@ -193,7 +201,7 @@ internal static class SeasonExercise
             return Result(true, "The reader opened the register and also followed a changed input.");
         }
 
-        if (step == Practice)
+        if (step == Practice && !sampleOnly)
         {
             var (route, first) = practiceRoute ?? ("operator", true);
             string[] records = SeasonStory.PracticeRecords(route, first).Select(r => r.Record)
@@ -207,10 +215,10 @@ internal static class SeasonExercise
             }
             string? problem = SeasonStory.PracticeProblem(receipts);
             return new(problem == null, SeasonStory.PracticeReceipts(receipts),
-                problem ?? "The checker distinguished all the new records.") { RecordVerdicts = verdicts };
+                problem ?? "The checker distinguished all the new records.") { RecordVerdicts = verdicts, Tests = tests };
         }
 
-        if (step == Checker)
+        if (step == Checker || step == Practice && sampleOnly)
         {
             var receipts = new List<(string Record, string[] Lines)>();
             foreach (string record in sampleOnly ? [input] : Records)
@@ -243,17 +251,20 @@ internal static class SeasonExercise
                 string[] rows = ["PUNCHED staff pass", $"PUNCHED ferry {transfer} dock", $"PUNCHED ferry {transfer} boat"];
                 var (lines, error) = await Run(source, "Input rows: " + string.Join(" / ", rows), rows).ConfigureAwait(false);
                 if (error != null) return error;
-                if (lines.Length != rows.Length)
+                bool count = lines.Length == rows.Length;
+                bool fullRows = count && rows.Select((row, i) =>
+                    lines[i].Contains(row, StringComparison.OrdinalIgnoreCase) &&
+                    System.Text.RegularExpressions.Regex.IsMatch(lines[i].Replace(row, "", StringComparison.OrdinalIgnoreCase),
+                        @"^\W*BOARDED\W*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).All(item => item);
+                if (transfer == "62") { tests["rows"] = count; tests["original"] = fullRows; }
+                else tests["changed"] = fullRows;
+                if (!count)
                     return Result(false, $"Expected {rows.Length} rows. Python printed {lines.Length}. Check that print runs once inside the loop for each input row.");
-                if (!rows.Select((row, i) =>
-                        lines[i].Contains(row, StringComparison.OrdinalIgnoreCase) &&
-                        System.Text.RegularExpressions.Regex.IsMatch(lines[i].Replace(row, "", StringComparison.OrdinalIgnoreCase),
-                            @"^\W*BOARDED\W*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).All(item => item))
-                    return Result(false, IncompleteLoopRow);
+                if (!fullRows) return Result(false, IncompleteLoopRow);
                 printed.Add(string.Join("\n", lines));
             }
             return new(true, "Original tray\n" + printed[0] + "\n\nChanged tray\n" + printed[1],
-                "Your loop kept the transfer numbers and their dock and boat stamps, even with changed inputs.");
+                "Your loop kept the transfer numbers and their dock and boat stamps, even with changed inputs.") { Tests = tests };
         }
 
         if (step == Function)
@@ -266,6 +277,8 @@ internal static class SeasonExercise
             var receipts = SeasonStory.PairingResults(lines, probes, marker);
             string? problem = SeasonStory.PairingProblem(receipts);
             if (receipts == null) return Result(false, problem!);
+            foreach (var (probe, returned) in receipts)
+                tests[probe.Label] = int.TryParse(returned, out int count) && count == probe.Paper;
             string printed = stdout.ReplaceLineEndings("\n");
             int probeStart = printed.LastIndexOf("\n" + marker + "\n", StringComparison.Ordinal);
             printed = probeStart < 0 ? "" : printed[..probeStart].TrimEnd('\n');
@@ -273,7 +286,7 @@ internal static class SeasonExercise
             if (printed.Length != 0)
                 checks = "Your program printed:\n" + printed + "\n\nDesk checks:\n" + checks;
             return new(problem == null, checks, problem ?? SeasonStory.PairingPassed(probes.Length))
-                { EvidencePin = problem == null ? SeasonStory.PairingPin(spare, receipts) : "" };
+                { EvidencePin = problem == null ? SeasonStory.PairingPin(spare, receipts) : "", Tests = tests };
         }
 
         if (step == Finale)
@@ -292,8 +305,8 @@ internal static class SeasonExercise
                 if (error != null) return error;
                 receipts.Add((clue, choice, lines));
             }
-            string? problem = SeasonStory.FinaleProblem(receipts);
-            return problem == null ? new(true, output.ToString(), "Both endings ran, and changing the clue changed the tool’s finding.", receipts[0].Lines[0])
+            string? problem = SeasonStory.FinaleProblem(receipts, tests);
+            return problem == null ? new(true, output.ToString(), "Both endings ran, and changing the clue changed the tool’s finding.", receipts[0].Lines[0]) { Tests = tests }
                 : Result(false, problem);
         }
 
@@ -317,7 +330,19 @@ internal static class SeasonExercise
 
 internal sealed class SeasonDesk : Form
 {
-    private readonly DeskButton nudge = new();
+    private readonly FieldDeskPanel tutor;
+    private readonly Panel storyPane = new() { AutoScroll = true }, workPane = new() { AutoScroll = true };
+    private readonly Label briefLine = new(), testsLine = new();
+    private readonly DeskTextBox liveChecks = new();
+    private readonly DeskButton advance = new();
+    private readonly TextBox prediction = new();
+    private Label? navigationHint;
+    private Action? advanceExercise;
+    private IReadOnlyDictionary<string, bool> tests = new Dictionary<string, bool>();
+    private string runPrediction = "";
+    private bool readingSubmitted;
+    private int masteryStreak;
+    private bool assisted;
     private readonly RadioState radio;
     private readonly Action? discovery;
     private readonly RadioRunner runner = new();
@@ -325,7 +350,7 @@ internal sealed class SeasonDesk : Form
     private readonly Panel header = new() { BackColor = Color.Transparent };
     private readonly Label title = new(), instruction = new(), inputLabel = new();
     private readonly DeskTextBox account = new(), editor = new(), output = new(), exhibit = new(),
-        status = new(), helpNote = new();
+        status = new();
     private readonly TextBox playInput = new();
     private readonly TextBox freshQuestion = new();
     private readonly TextBox firstClue = new(), secondClue = new();
@@ -341,12 +366,12 @@ internal sealed class SeasonDesk : Form
     private readonly DeskComboBox input = new(), exportItem = new(),
         copperVoice = new(), drumVoice = new(), copperPin = new(), drumPin = new(), countBox = new(), transferBox = new();
     private SeasonStory.Observation[] observations = [];
-    private readonly DeskButton run = new(), sample = new(), stop = new(), help = new(), restore = new(),
+    private readonly DeskButton run = new(), sample = new(), stop = new(), restore = new(),
         first = new(), second = new(), proceed = new(), replay = new(), fresh = new(), fileReading = new(),
         export = new();
     private readonly DeskNavigationButton windowToggle = new();
     private readonly FlowLayoutPanel actions = new(), navigation = new(), exports = new(), choices = new(), finaleActions = new(), clueInputs = new();
-    private readonly Panel desk = new() { BackColor = Color.Transparent };
+    private readonly Panel desk = new() { BackColor = Color.FromArgb(20, 31, 33) };
     private readonly Label sceneLine = new(), codeLine = new(), resultLine = new(), evidenceLine = new();
     private readonly DeskButton editFinished = new();
     private readonly Dictionary<string, string> verdicts = new(StringComparer.OrdinalIgnoreCase);
@@ -355,7 +380,6 @@ internal sealed class SeasonDesk : Form
     private string retainedPracticeRecord = "";
     private float lastScale;
     private readonly Dictionary<(string Family, int Pixels, FontStyle Style), Font> deskFonts = new();
-    private int hints;
     private bool loading, running, closeAfterRun;
     private volatile bool cancelled;
 
@@ -367,6 +391,13 @@ internal sealed class SeasonDesk : Form
     {
         this.radio = radio;
         this.discovery = discovery;
+        tutor = new FieldDeskPanel(Context, tier =>
+        {
+            assisted = true;
+            masteryStreak = 0;
+            radio.RecordSeasonHelp(radio.SeasonStep, tier);
+            Save();
+        }, () => { radio.QuietMode = !radio.QuietMode; Save(); });
         if (!radio.SeasonDraftInitialized)
         {
             if (radio.SeasonDraft.Length == 0)
@@ -376,7 +407,7 @@ internal sealed class SeasonDesk : Form
         Text = "Kestrel Station — Field investigation";
         FieldTheme.UseDarkTitleBar(this);
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(1130, 795);
+        Bounds = DeskViewport.WindowBounds(Screen.FromPoint(Cursor.Position), DeviceDpi);
         Font = new Font("Segoe UI", 10);
         ForeColor = Color.FromArgb(231, 226, 210);
         KeyPreview = true;
@@ -390,7 +421,23 @@ internal sealed class SeasonDesk : Form
         desk.TabIndex = 0; header.TabIndex = 1; art.TabStop = false;
         strip.BackColor = BackColor;
         header.Controls.AddRange([sceneLine, title, navigation]);
-        desk.Controls.AddRange([account, instruction, exhibit, strip, editor, output, codeLine, resultLine, clueInputs, actions, shutdownActions, reading, choices, exports, status, helpNote, playRow, finaleActions, evidenceLine]);
+        desk.Controls.AddRange([storyPane, workPane, tutor]);
+        tutor.Dock = DockStyle.None;
+        storyPane.Controls.AddRange([briefLine, account, instruction, exhibit, strip, liveChecks, testsLine, exports, evidenceLine]);
+        workPane.Controls.AddRange([editor, prediction, output, codeLine, resultLine, clueInputs, actions, shutdownActions, reading, choices, status, playRow, finaleActions]);
+        FieldTheme.UseDarkScrollBar(storyPane);
+        FieldTheme.UseDarkScrollBar(workPane);
+        tutor.ResponseChanged += ArrangeDesk;
+        briefLine.Text = "MISSION BRIEF";
+        testsLine.Text = "LIVE TEST CHECKS";
+        ConfigureText(liveChecks, "Live test checks", true, false);
+        liveChecks.BorderStyle = BorderStyle.None;
+        liveChecks.BackColor = BackColor;
+        prediction.PlaceholderText = "Predict what Python will output (optional)";
+        prediction.AccessibleName = prediction.PlaceholderText;
+        prediction.ForeColor = ForeColor;
+        prediction.BackColor = Color.FromArgb(22, 34, 44);
+        prediction.TextChanged += (_, _) => tutor.InvalidateTurn();
         foreach (var flow in new[] { actions, navigation, exports, choices, playRow, finaleActions, clueInputs })
         {
             flow.Margin = Padding.Empty;
@@ -400,16 +447,16 @@ internal sealed class SeasonDesk : Form
         title.AutoSize = sceneLine.AutoSize = true;
         title.BackColor = sceneLine.BackColor = Color.Transparent;
         title.ForeColor = Color.FromArgb(247, 237, 211);
-        foreach (var label in new[] { sceneLine, codeLine, resultLine, evidenceLine }) label.ForeColor = Color.FromArgb(220, 190, 127);
+        foreach (var label in new[] { sceneLine, codeLine, resultLine, evidenceLine, briefLine, testsLine }) label.ForeColor = Color.FromArgb(220, 190, 127);
         codeLine.Text = "PYTHON EDITOR   ·   Ctrl+Enter run · Tab leave editor · Ctrl+I indent";
         resultLine.Text = "OUTPUT AND CHECKS";
         ConfigureText(account, "Case evidence and dialogue", true, false);
         account.BorderStyle = BorderStyle.None;
         account.BackColor = BackColor;
         account.TabStop = false;
-        account.ScrollBars = ScrollBars.None;
+
         ConfigureText(exhibit, "Evidence on the desk", true);
-        exhibit.ScrollBars = ScrollBars.None;
+
         exhibit.TabIndex = 6;
         exhibit.BackColor = Color.FromArgb(33, 43, 40);
         exhibit.ForeColor = Color.FromArgb(236, 224, 196);
@@ -431,6 +478,7 @@ internal sealed class SeasonDesk : Form
         editor.TextChanged += (_, _) =>
         {
             if (loading) return;
+            ClearTests();
             radio.SeasonDraft = editor.Text;
             if (radio.SeasonStep is SeasonExercise.Checker or SeasonExercise.Practice)
             {
@@ -440,7 +488,6 @@ internal sealed class SeasonDesk : Form
             InvalidateFinaleTest();
         };
         ConfigureText(output, "Python output and checks", readOnly: true);
-        ConfigureText(helpNote, "Python help", readOnly: true);
         ConfigureText(status, "Season run status", readOnly: true, mono: false);
         status.BorderStyle = BorderStyle.None;
         status.BackColor = BackColor;
@@ -464,7 +511,11 @@ internal sealed class SeasonDesk : Form
         inputLabel.Padding = new Padding(0, 7, 0, 0);
         input.AccessibleName = "Season input";
         input.Width = 204;
-        input.TextChanged += (_, _) => { if (radio.SeasonStep == SeasonExercise.Practice) RefreshStrip(); };
+        input.TextChanged += (_, _) =>
+        {
+            if (!loading && !running && radio.SeasonStep is SeasonExercise.Register or SeasonExercise.Practice) ClearTests();
+            if (radio.SeasonStep == SeasonExercise.Practice) RefreshStrip();
+        };
         actions.Controls.Add(inputLabel);
         actions.Controls.Add(input);
         shutdownActions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -494,13 +545,7 @@ internal sealed class SeasonDesk : Form
         AddButton(actions, run, "Run", async () => await RunAsync(false));
         AddButton(actions, sample, "Try one record", async () => await RunAsync(true));
         AddButton(actions, stop, "Stop", () => { cancelled = true; runner.Stop(); });
-        AddButton(actions, help, "Help", ShowHelp);
-        AddButton(actions, nudge, "Get a nudge", () => BeginInvoke(() =>
-        {
-            radio.RecordNudge($"season step {radio.SeasonStep}"); Save();
-            FieldNudge.Show(this, lastFailure + "\n\n" + failedOutput, failedSource, groundInFailure: true);
-        }));
-        nudge.Visible = false;
+        AddButton(actions, advance, "Continue", () => advanceExercise?.Invoke());
         AddButton(actions, restore, "Restore starter", Restore);
 
         reading.BackColor = Color.Transparent;
@@ -524,7 +569,7 @@ internal sealed class SeasonDesk : Form
         AddButton(choices, proceed, "Open case 03", () => Next(LoopReady ? SeasonExercise.Function : SeasonExercise.Loop));
         var notebookButton = new DeskNavigationButton();
         AddButton(navigation, notebookButton, "Field notebook", () => openNotebook(this));
-        var navigationHint = FieldTheme.CreateNavigationHint(art, navigation);
+        navigationHint = FieldTheme.CreateNavigationHint(art, navigation);
         FieldTheme.DescribeControl(navigationHint, notebookButton, "Safe to open any time. Review your notes and return to this desk.");
         AddButton(navigation, windowToggle, "Windowed", ToggleWindow);
         FieldTheme.DescribeControl(navigationHint, windowToggle, "Safe to switch any time. Resize the view and keep your draft. F11 also switches.");
@@ -578,7 +623,13 @@ internal sealed class SeasonDesk : Form
                 closeAfterRun = cancelled = true;
                 runner.Stop();
             }
-            else if (!Save()) e.Cancel = true;
+            else if (!Save())
+            {
+                var choice = MessageBox.Show(this,
+                    $"Your progress could not be saved to {radio.SavePath}:\n{status.Text}\n\nReturn without saving?",
+                    "Save failed", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                if (choice != DialogResult.Yes) e.Cancel = true;
+            }
         };
         FormClosed += (_, _) => { art.Image = null; runner.Dispose(); };
         ShowStep();
@@ -591,6 +642,13 @@ internal sealed class SeasonDesk : Form
         box.Items.AddRange(items);
         if (!editable) box.SelectedIndex = 0;
         box.AccessibleName = label;
+        box.SelectedIndexChanged += (_, _) =>
+        {
+            if (loading) return;
+            readingSubmitted = false;
+            tutor.InvalidateTurn();
+            RefreshChecks();
+        };
         box.Anchor = span > 1 ? AnchorStyles.Left | AnchorStyles.Right : AnchorStyles.Left;
         reading.Controls.Add(caption, column, row);
         reading.Controls.Add(box, column + 1, row);
@@ -637,6 +695,7 @@ internal sealed class SeasonDesk : Form
 
     private void ToggleWindow()
     {
+        navigationHint?.Hide();
         var monitor = Screen.FromControl(this);
         bool enter = FormBorderStyle != FormBorderStyle.None;
         if (enter)
@@ -646,9 +705,7 @@ internal sealed class SeasonDesk : Form
         }
         else if (windowBounds.IsEmpty || windowBounds.Size == monitor.Bounds.Size)
         {
-            var area = monitor.WorkingArea;
-            int ww = Math.Min(1120 * DeviceDpi / 96, area.Width), wh = Math.Min(760 * DeviceDpi / 96, area.Height);
-            windowBounds = new Rectangle(area.Left + (area.Width - ww) / 2, area.Top + (area.Height - wh) / 2, ww, wh);
+            windowBounds = DeskViewport.WindowBounds(monitor, DeviceDpi);
         }
         if (!enter) MaximizedBounds = Rectangle.Empty;
         FieldTheme.SetWindowMode(this, enter, monitor.Bounds, windowBounds);
@@ -706,7 +763,7 @@ internal sealed class SeasonDesk : Form
                 ? FiledClosing() + "\n\n" + SeasonStory.DispositionPrompt
                 : SeasonStory.ShutdownSetupFor(radio.SeasonKnown.PairingRun),
             SeasonExercise.Complete => SeasonStory.FinaleCompleteFor(radio.Route, radio.RouteFirstChoice, PrivateDraft, OnAir, radio.SeasonMysteryTitle, radio.SeasonPlayedToEnding),
-            SeasonExercise.Practice => radio.SeasonEnding,
+            SeasonExercise.Practice => radio.SeasonEnding.Split("\n\n", StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "",
             _ => SeasonStory.FinaleOpeningFor(radio.Route, radio.RouteFirstChoice, PrivateDraft, OnAir)
         }).ReplaceLineEndings(Environment.NewLine);
         string register = SeasonStory.RegisterEntry(radio.SeasonRegister) ?? "";
@@ -716,13 +773,14 @@ internal sealed class SeasonDesk : Form
             SeasonExercise.Checker => register,
             SeasonExercise.Attribution => CaseClosed ? CaseSlip() : register,
             SeasonExercise.Function or SeasonExercise.Disposition => ShutdownExhibit(),
+            SeasonExercise.Practice => SeasonStory.PracticeInstruction(radio.Route, radio.RouteFirstChoice),
             _ => ""
         }).ReplaceLineEndings(Environment.NewLine);
         instruction.Text = step switch
         {
             SeasonExercise.Register => SeasonStory.RecordsPrompt,
             SeasonExercise.Checker when fareBoarded && editor.Text.Contains(SeasonExercise.StarterFareRule, StringComparison.Ordinal) => SeasonStory.FareRepair,
-            SeasonExercise.Checker => SeasonStory.RuleInstruction,
+            SeasonExercise.Checker => "Run all four records. Find which condition treats an issued fare as proof of boarding.",
             SeasonExercise.Attribution => CaseClosed
                 ? "Case 02 is closed. Your checker is saved and can be exported as a Python script. Open case 03 when you are ready."
                 : "Choose whose account your report will carry.",
@@ -730,7 +788,7 @@ internal sealed class SeasonDesk : Form
             SeasonExercise.Loop => SeasonStory.LoopPrompt + " Use the loop to print BOARDED and each original row.",
             SeasonExercise.Function => SeasonStory.FunctionInstructionFor(radio.SeasonKnown.Spare),
             SeasonExercise.Disposition => Filed ? SeasonStory.DecideInstruction : SeasonStory.ShutdownInstructionFor(radio.SeasonKnown.PairingRun),
-            SeasonExercise.Practice => SeasonStory.PracticeInstruction(radio.Route, radio.RouteFirstChoice),
+            SeasonExercise.Practice => "Run your earned checker against the unchecked slips. Try one of your own, too.",
             SeasonExercise.Finale => "Write your title, opening, clue findings, decision, and two endings. Set Test clue 1 and Test clue 2 to answers your first prompt accepts. The desk tries each with decisions 1 and 2.",
             _ => "Both endings and changed input are verified. Play your mystery here or save it as a standalone Python file."
         };
@@ -739,7 +797,6 @@ internal sealed class SeasonDesk : Form
         {
             loading = true;
             editor.Text = (choosing ? "" : radio.SeasonDraft).ReplaceLineEndings(Environment.NewLine);
-            loading = false;
             input.Items.Clear();
             input.Text = "";
             if (step == SeasonExercise.Checker)
@@ -752,6 +809,7 @@ internal sealed class SeasonDesk : Form
                 input.Items.AddRange(SeasonStory.PracticeRecords(radio.Route, radio.RouteFirstChoice).Select(r => r.Record).ToArray());
                 input.SelectedIndex = 0;
             }
+            loading = false;
         }
 
         bool disposition = step == SeasonExercise.Disposition;
@@ -790,14 +848,17 @@ internal sealed class SeasonDesk : Form
         run.Visible = editing;
         run.Text = step >= SeasonExercise.Finale ? "Test both endings" : step == SeasonExercise.Checker ? "Run all records" : "Run";
         run.Enabled = !running;
-        sample.Visible = step == SeasonExercise.Checker;
+        sample.Visible = step is SeasonExercise.Checker or SeasonExercise.Practice;
         sample.Enabled = !running;
         stop.Enabled = running;
-        help.Enabled = restore.Enabled = !running && !choosing;
+        restore.Enabled = !running && !choosing;
         bool canExport = radio.SeasonChecker.Length != 0 || radio.SeasonTool.Length != 0 || radio.SeasonFinaleChecks == 7;
         export.Enabled = canExport;
         stop.Visible = running;
-        help.Visible = restore.Visible = editing;
+        restore.Visible = editing;
+        advance.Visible = advanceExercise != null && !running;
+        prediction.Visible = editing;
+        prediction.ReadOnly = running;
         exports.Visible = canExport;
         finaleActions.Visible = step == SeasonExercise.Complete && !playing;
         finaleActions.Enabled = !running;
@@ -805,13 +866,18 @@ internal sealed class SeasonDesk : Form
         exports.Enabled = !playing;
         playRow.Visible = playing;
         actions.Visible = editing;
-        nudge.Visible = lastFailure.Length != 0 && !running && editing;
         if (step != SeasonExercise.Complete) showFinished = false;
         if (loadDraft && step >= SeasonExercise.Finale) exportItem.SelectedIndex = 2;
-        if (input.Visible) input.ClearAutomaticSelection();
+        if (input.Visible)
+        {
+            input.ClearAutomaticSelection();
+            if (IsHandleCreated) BeginInvoke(input.ClearAutomaticSelection);
+        }
         if (step == SeasonExercise.Complete && output.SelectionLength != 0)
             output.Select(output.SelectionStart, 0);
         account.SelectionLength = 0;
+        RefreshChecks();
+        tutor.Sync();
         RefreshStrip();
         ArrangeDesk();
     }
@@ -830,7 +896,8 @@ internal sealed class SeasonDesk : Form
         {
             SeasonExercise.Checker => SeasonExercise.Records,
             SeasonExercise.Attribution when radio.SeasonChecker.Length != 0 => SeasonExercise.Records,
-            SeasonExercise.Practice when input.Text.Trim().Length != 0 => [input.Text.Trim()],
+            SeasonExercise.Practice => SeasonStory.PracticeRecords(radio.Route, radio.RouteFirstChoice).Select(r => r.Record)
+                .Append(input.Text.Trim()).Where(r => r.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase),
             SeasonExercise.Finale when retainedPracticeRecord.Length != 0 => [retainedPracticeRecord],
             _ => []
         };
@@ -886,6 +953,76 @@ internal sealed class SeasonDesk : Form
         Refresh(drumPin, drum);
     }
 
+    private (string Key, string Label, bool? Passed)[] TestRows()
+    {
+        (string, string)[] definitions = radio.SeasonStep switch
+        {
+            SeasonExercise.Register => [("read", "Script reads register from input()"), ("clean", "Prints received value cleanly"),
+                ("changed", "Follows a changed input (TEST-7)"), ("register", "Opens this route’s register")],
+            SeasonExercise.Checker => SeasonExercise.Records.Select(record =>
+                (record, record + " → " + SeasonExercise.Expected(record))).ToArray(),
+            SeasonExercise.Practice => SeasonStory.PracticeRecords(radio.Route, radio.RouteFirstChoice)
+                .Select(record => (record.Record, record.Record)).Append(("custom", "Checks a custom record")).ToArray(),
+            SeasonExercise.Loop => [("rows", "Prints all 3 rows"), ("original", "Marks BOARDED with the full original row"),
+                ("changed", "Works on changed transfer numbers")],
+            SeasonExercise.Function => SeasonStory.PairingProbes(radio.SeasonKnown.Spare).Select(probe => (probe.Label, probe.Label)).ToArray(),
+            SeasonExercise.Disposition => [("replays", "Replayed both strips"), ("fresh", "Asked copper line a fresh question"),
+                ("pins", "Pinned observations for both voices"), ("filed", "Filed confirmed count from your tool")],
+            SeasonExercise.Finale or SeasonExercise.Complete => [("opening", "Custom title & opening"),
+                ("findings", "inspect() distinguishes Test clue 1 vs Test clue 2"), ("endings", "Decisions 1 & 2 reach distinct endings"),
+                ("played", "Played your own mystery to an ending")],
+            _ => []
+        };
+
+        bool? Record(string record) => verdicts.TryGetValue(record, out var verdict)
+            ? verdict.Equals(SeasonExercise.Expected(record), StringComparison.OrdinalIgnoreCase) : null;
+        bool? Status(string key) => radio.SeasonStep switch
+        {
+            SeasonExercise.Checker => Record(key),
+            SeasonExercise.Practice when key == "custom" =>
+                input.Text.Trim() is { Length: > 0 } custom &&
+                !input.Items.Cast<string>().Contains(custom, StringComparer.OrdinalIgnoreCase) ? Record(custom) : null,
+            SeasonExercise.Practice => Record(key),
+            SeasonExercise.Disposition => key switch
+            {
+                "replays" => ReadingCheck(radio.SeasonReplays != 0),
+                "fresh" => ReadingCheck(Questions().Any(q => SeasonStory.ProvesLive(q.Question, q.Answer))),
+                "pins" => ReadingCheck(Filed ||
+                    SeasonStory.PinProblem("copper", Voice(copperVoice), observations.FirstOrDefault(p => p.Id == SelectedPin(copperPin)), Questions()) == null &&
+                    SeasonStory.PinProblem("drum", Voice(drumVoice), observations.FirstOrDefault(p => p.Id == SelectedPin(drumPin)), Questions()) == null),
+                _ => ReadingCheck(Filed)
+            },
+            SeasonExercise.Complete => key == "played" ? radio.SeasonPlayedToEnding ? true : null : radio.SeasonFinaleChecks == 7,
+            SeasonExercise.Loop when LoopReady => true,
+            _ => tests.TryGetValue(key, out bool passed) ? passed : null
+        };
+        bool? ReadingCheck(bool passed) => passed ? true : readingSubmitted ? false : null;
+        return definitions.Select(row => (row.Item1, row.Item2, Status(row.Item1))).ToArray();
+    }
+
+    private void RefreshChecks() => liveChecks.Text = string.Join(Environment.NewLine, TestRows().Select(row =>
+        (row.Passed switch { true => "[✓] ", false => "[X] ", _ => "[ ] " }) + row.Label));
+
+    private void ClearTests()
+    {
+        advanceExercise = null;
+        advance.Visible = false;
+        tests = new Dictionary<string, bool>();
+        lastFailure = diagnostic = failedSource = failedOutput = "";
+        tutor.InvalidateTurn();
+        RefreshChecks();
+        ArrangeDesk();
+    }
+
+    private DirectorContext Context(int tier, int turn)
+    {
+        var failed = TestRows().Where(row => row.Passed == false).Select(row => row.Key).ToArray();
+        return new(radio.SeasonSceneKey, turn, radio.SeasonDirectorEvidence(), editor.Text,
+            failedSource == editor.Text ? failedOutput : "", failedSource == editor.Text ? diagnostic : "",
+            liveChecks.Text, failed, runPrediction, tier, masteryStreak, radio.QuietMode,
+            Math.Min(7, radio.SeasonStep + 3));
+    }
+
     private void ArrangeDesk()
     {
         if (arranging || !IsHandleCreated || ClientSize.Width < 1) return;
@@ -893,216 +1030,128 @@ internal sealed class SeasonDesk : Form
         try
         {
             int w = ClientSize.Width, h = ClientSize.Height;
-            float scale = Math.Clamp(Math.Min(w / 1500f, h / 850f), .59f, 2.20f);
-            int U(int n) => (int)Math.Round(n * scale);
+            float dpi = DeviceDpi / 96f;
+            bool compact = DeskViewport.Compact(w, h, dpi);
+            float scale = DeskViewport.Scale(w, h, dpi);
+            int U(int value) => (int)Math.Round(value * scale);
+            Font Face(string family, int pixels, FontStyle style = FontStyle.Regular)
+            {
+                var key = (family, U(pixels), style);
+                if (!deskFonts.TryGetValue(key, out var font))
+                    deskFonts[key] = font = new Font(family, key.Item2, style, GraphicsUnit.Pixel);
+                return font;
+            }
             if (Math.Abs(lastScale - scale) > .025f)
             {
                 lastScale = scale;
-                Font Face(string family, int px, FontStyle style = FontStyle.Regular)
-                {
-                    var key = (family, U(px), style);
-                    if (!deskFonts.TryGetValue(key, out var font))
-                        deskFonts[key] = font = new Font(family, key.Item2, style, GraphicsUnit.Pixel);
-                    return font;
-                }
-                Font = Face("Segoe UI", 16);
-                title.Font = Face("Georgia", 30);
-                sceneLine.Font = codeLine.Font = resultLine.Font = Face("Consolas", 14, FontStyle.Bold);
-                account.Font = Face("Georgia", 21);
-                editor.Font = output.Font = Face("Consolas", 16);
-                exhibit.Font = Face("Consolas", 15);
-                helpNote.Font = Face("Consolas", 14);
+                Font = Face("Segoe UI", 15);
+                title.Font = Face("Georgia", 32);
+                foreach (var line in new[] { sceneLine, codeLine, resultLine, evidenceLine, briefLine, testsLine })
+                    line.Font = Face("Consolas", 14, FontStyle.Bold);
+                account.Font = Face("Georgia", 17);
+                editor.Font = Face("Consolas", 16);
+                output.Font = exhibit.Font = Face("Consolas", 15);
                 strip.ArtScale = scale;
                 strip.Invalidate();
             }
 
             int step = radio.SeasonStep;
-            bool disposition = step == SeasonExercise.Disposition;
-            bool caseClosed = step == SeasonExercise.Attribution && CaseClosed;
-            bool loopReady = LoopReady;
             bool showEditor = step is not (SeasonExercise.Attribution or SeasonExercise.Disposition) &&
-                (step != SeasonExercise.Complete || showFinished) && !playing && !loopReady;
-            bool showOutput = output.TextLength > 0 || playing;
-            bool outputWithStory = showEditor && step >= SeasonExercise.Finale;
-            bool exportsWithWork = step == SeasonExercise.Complete;
-            bool showStatus = status.TextLength > 0;
+                (step != SeasonExercise.Complete || showFinished) && !playing && !LoopReady;
             codeLine.Visible = editor.Visible = showEditor;
+            bool showOutput = output.TextLength > 0 || playing;
             resultLine.Visible = output.Visible = showOutput;
-            status.Visible = showStatus;
+            status.Visible = status.TextLength > 0;
             exhibit.Visible = evidenceLine.Visible = exhibit.TextLength > 0;
-            helpNote.Visible = helpNote.TextLength > 0 && showEditor;
-            int left = U(26), gap = U(23);
-            int storyWidth = (int)((w - 2 * left - gap) * .41);
-            int workX = left + storyWidth + gap, workWidth = w - workX - left;
-            int pad = U(12);
+            liveChecks.Visible = testsLine.Visible = liveChecks.TextLength > 0;
 
-            int ParagraphHeight(Control c, int width) => TextRenderer.MeasureText(c.Text + " ", c.Font,
-                new Size(Math.Max(1, width - U(12)), int.MaxValue),
+            int inset = U(14), gap = U(16);
+            int storyWidth = (int)((w - 2 * inset - gap) * .41);
+            int workX = inset + storyWidth + gap, workWidth = Math.Max(1, w - workX - inset);
+            int navWidth = navigation.GetPreferredSize(Size.Empty).Width + U(4);
+            int navHeight = navigation.GetPreferredSize(new Size(Math.Max(1, w - 2 * inset), 0)).Height;
+            sceneLine.Location = new Point(inset, U(5));
+            title.Location = new Point(inset, sceneLine.Bottom);
+            int navX = Math.Max(inset, w - inset - navWidth);
+            int navY = title.Right + gap > navX ? title.Bottom : U(7);
+            navigation.SetBounds(navX, navY, Math.Min(navWidth, w - navX), navHeight);
+            int headerHeight = Math.Max(title.Bottom, navigation.Bottom) + U(4);
+            header.SetBounds(0, 0, w, headerHeight);
+            header.BackColor = compact ? BackColor : Color.Transparent;
+
+            int top = Math.Min(h - 1, Math.Max(headerHeight + U(25), (int)(h * (compact ? .22 : .37))));
+            art.SetLayout(top, compact ? headerHeight : 0, step is >= SeasonExercise.Loop and < SeasonExercise.Practice ? .52f : .40f);
+            int dockHeight = Math.Max(1, h - top);
+            desk.SetBounds(0, top, w, dockHeight);
+            int tutorHeight = Math.Min(dockHeight / 2, tutor.Fit(scale, workWidth, Font, editor.Font, testsLine.Font));
+            tutor.SetBounds(workX, dockHeight - tutorHeight - U(4), workWidth, tutorHeight);
+            storyPane.SetBounds(inset, U(4), storyWidth, Math.Max(1, dockHeight - U(8)));
+            workPane.SetBounds(workX, U(4), workWidth, Math.Max(1, tutor.Top - U(9)));
+
+            int ParagraphHeight(Control control, int width) => TextRenderer.MeasureText(control.Text + " ", control.Font,
+                new Size(Math.Max(1, width - U(9)), int.MaxValue),
                 TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix).Height + U(6);
-
-            int FlowHeight(Panel flow, int width) => flow.Visible ? flow.GetPreferredSize(new Size(width, 0)).Height + U(5) : 0;
-            int Buttons(Panel flow, int x, int y, int width)
+            int Place(Panel pane, Control control, int y, int width, int height)
             {
-                int height = FlowHeight(flow, width);
-                if (height != 0) flow.SetBounds(x, y, width, height - U(5));
-                return y + height;
+                if (!control.Visible) return y;
+                control.SetBounds(pane.AutoScrollPosition.X, y + pane.AutoScrollPosition.Y, Math.Max(1, width), height);
+                return y + height + U(4);
             }
-            int LineHeight(TextBox box) => TextRenderer.MeasureText("M", box.Font, Size.Empty,
-                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height;
-            bool NeedsScroll(TextBox box) => box.TextLength != 0 &&
-                box.GetLineFromCharIndex(box.TextLength - 1) + 1 > Math.Max(1, (box.ClientSize.Height - 2) / LineHeight(box));
-            int TextPane(TextBox box, int x, int y, int width, int maxHeight)
+            int Buttons(Panel pane, Panel flow, int y, int width) =>
+                flow.Visible ? Place(pane, flow, y, width, flow.GetPreferredSize(new Size(width, 0)).Height) : y;
+            int TextPane(Panel pane, TextBox box, int y, int width, int maxHeight)
             {
-                const int inset = 5;
-                int lineHeight = LineHeight(box);
-                int room = Math.Max(1, (maxHeight - inset) / lineHeight) * lineHeight + inset;
-                int wanted = ParagraphHeight(box, width);
-                box.SetBounds(x, y, width, Math.Min(room, wanted));
-                return box.Bottom + U(7);
+                int height = Math.Clamp(ParagraphHeight(box, width), box.Font.Height + U(6), Math.Max(maxHeight, box.Font.Height + U(6)));
+                return Place(pane, box, y, width, height);
             }
 
-            int navW = navigation.GetPreferredSize(Size.Empty).Width + U(4);
-            int navH = navigation.GetPreferredSize(Size.Empty).Height;
-            int headerH = Math.Max(title.PreferredHeight + sceneLine.PreferredHeight, navH) + U(15);
-            sceneLine.Location = new Point(left, U(7));
-            title.Location = new Point(left, sceneLine.Bottom);
-            navigation.SetBounds(w - left - navW, (headerH - navH) / 2, navW, navH);
-            header.SetBounds(0, 0, w, headerH);
-            bool compactHeader = w <= 1440 || h <= 820;
-            header.BackColor = compactHeader ? BackColor : Color.Transparent;
-
-            exportItem.Width = Math.Min(storyWidth - U(14), U(158));
-            int inputWidth = U(step == SeasonExercise.Register ? 86 : 235);
-            if (step == SeasonExercise.Practice && input.Items.Count != 0)
-                inputWidth = Math.Max(inputWidth, input.Items.Cast<string>()
-                    .Max(record => TextRenderer.MeasureText(record, input.Font).Width)
-                    + SystemInformation.VerticalScrollBarWidth + U(18));
-            input.Width = Math.Min(workWidth - U(14), inputWidth);
+            storyWidth = Math.Max(1, storyWidth - SystemInformation.VerticalScrollBarWidth);
+            workWidth = Math.Max(1, workWidth - SystemInformation.VerticalScrollBarWidth);
+            exportItem.Width = Math.Min(storyWidth, U(146));
+            input.Width = Math.Min(workWidth / 2, U(step == SeasonExercise.Register ? 80 : compact ? 178 : 230));
             firstClue.Width = secondClue.Width = U(104);
-            freshQuestion.Width = Math.Min(workWidth / 2, U(300));
-            playInput.Width = Math.Min(workWidth / 2, U(290));
-            playPrompt.MaximumSize = new Size(workWidth - U(10), U(75));
+            freshQuestion.Width = Math.Min(workWidth / 2, U(280));
+            playInput.Width = Math.Min(workWidth / 2, U(250));
+            playPrompt.MaximumSize = new Size(workWidth, U(70));
             foreach (var box in new[] { copperVoice, drumVoice, countBox, transferBox })
-                box.Width = U(box == copperVoice || box == drumVoice ? 168 : 76);
+                box.Width = U(box == copperVoice || box == drumVoice ? 140 : 70);
             foreach (var picker in new[] { copperPin, drumPin })
-            {
-                int textWidth = picker.Items.Cast<string>()
-                    .Max(label => TextRenderer.MeasureText(label, picker.Font).Width);
-                picker.DropDownWidth = Math.Max(workWidth - U(170), Math.Min(w - U(40), textWidth + U(30)));
-            }
+                picker.DropDownWidth = Math.Min(w - U(40), Math.Max(workWidth, picker.Items.Cast<string>()
+                    .Max(label => TextRenderer.MeasureText(label, picker.Font).Width) + U(26)));
             if (reading.Visible)
-            {
-                // The native combo can be taller than its table layout preferred size at high DPI.
                 foreach (var row in reading.Controls.OfType<ComboBox>().GroupBy(box => reading.GetRow(box)))
                     reading.RowStyles[row.Key].Height = row.Max(box => Math.Max(box.Height, box.PreferredHeight) + box.Margin.Vertical) + U(3);
-            }
 
-            int lines = step switch
-            {
-                SeasonExercise.Register => 3,
-                SeasonExercise.Function => 18,
-                SeasonExercise.Finale or SeasonExercise.Complete => 25,
-                _ => 8
-            };
-            int cardsHeight = strip.Visible ? strip.HeightFor(workWidth) + U(4) : 0;
-            int receiptReserve = showOutput && !outputWithStory
-                ? Math.Min(U(step == SeasonExercise.Complete ? 350 : loopReady ? 290 : 178),
-                    Math.Max(U(64), ParagraphHeight(output, workWidth) + U(loopReady ? 51 : 31))) : 0;
-            if (diagnostic.Length != 0 && showEditor)
-                lines = Math.Min(lines, Math.Max(3, editor.Lines.Length + 1));
-            int statusHeight = showStatus ? Math.Min(U(70), ParagraphHeight(status, workWidth)) + U(5) : 0;
-            int actionHeight = FlowHeight(clueInputs, workWidth) + FlowHeight(actions, workWidth) + FlowHeight(shutdownActions, workWidth) +
-                FlowHeight(reading, workWidth) + FlowHeight(choices, workWidth) + FlowHeight(finaleActions, workWidth) +
-                FlowHeight(playRow, workWidth) + (exportsWithWork ? FlowHeight(exports, workWidth) : 0);
-            int editorHeight = showEditor ? editor.Font.Height * lines + U(11) : 0;
-            int closingHeight = caseClosed ? U(34) + ParagraphHeight(exhibit, workWidth) : 0;
-            int workHeight = editorHeight + (showEditor ? U(27) : 0) + actionHeight + cardsHeight + statusHeight + receiptReserve + closingHeight;
-            int exportHeight = exportsWithWork ? 0 : FlowHeight(exports, storyWidth);
-            int dialogueHeight = ParagraphHeight(account, storyWidth);
-            int instructionHeight = ParagraphHeight(instruction, storyWidth);
-            int storyHeight = dialogueHeight + instructionHeight + exportHeight + U(19) +
-                (helpNote.Visible ? Math.Min(U(105), ParagraphHeight(helpNote, storyWidth)) : 0) +
-                (exhibit.Visible && !caseClosed ? U(20) + Math.Min(U(120), ParagraphHeight(exhibit, storyWidth)) : 0) +
-                (outputWithStory && showOutput ? U(100) : 0);
-            float dockShare = disposition ? .45f : playing || showOutput ? .44f : step == SeasonExercise.Complete ? .24f : .33f;
-            int baseDock = caseClosed || loopReady || step == SeasonExercise.Register && !showOutput ? 0 : (int)(h * dockShare);
-            int dockHeight = Math.Clamp(Math.Max(baseDock, Math.Max(workHeight, storyHeight) + pad * 2),
-                1, Math.Max(1, h - Math.Max(headerH + U(30), (int)(h * .34f))));
-            int dockTop = h - dockHeight;
-            art.SetLayout(dockTop, compactHeader ? headerH : 0,
-                step is >= SeasonExercise.Loop and < SeasonExercise.Practice ? .52f : .40f);
-            desk.SetBounds(0, dockTop + 1, w, dockHeight - 1);
-            int bottom = desk.Height - pad;
+            int y = U(4);
+            y = Place(storyPane, briefLine, y, storyWidth, U(18));
+            y = Place(storyPane, instruction, y, storyWidth, ParagraphHeight(instruction, storyWidth));
+            y = TextPane(storyPane, account, y, storyWidth, Math.Max(U(65), storyPane.Height / 3));
+            evidenceLine.Text = step is SeasonExercise.Function or SeasonExercise.Disposition ? "OBSERVATIONS" : "DESK EVIDENCE";
+            y = Place(storyPane, evidenceLine, y, storyWidth, U(18));
+            y = TextPane(storyPane, exhibit, y, storyWidth, Math.Max(U(58), storyPane.Height / 3));
+            y = Place(storyPane, testsLine, y, storyWidth, U(18));
+            y = TextPane(storyPane, liveChecks, y, storyWidth, U(200));
+            if (strip.Visible) y = Place(storyPane, strip, y, strip.WidthFor(storyWidth), strip.HeightFor(storyWidth));
+            y = Buttons(storyPane, exports, y, storyWidth);
+            storyPane.AutoScrollMinSize = new Size(0, y);
 
-            int storyY = pad;
-            int storyBottom = bottom - exportHeight;
-            int evidenceReserve = step == SeasonExercise.Register ? U(23) + ParagraphHeight(exhibit, storyWidth) : U(84);
-            int reservedStory = (exhibit.Visible && !caseClosed ? evidenceReserve : 0) + (outputWithStory && showOutput ? U(80) : 0) +
-                (helpNote.Visible ? U(36) : 0);
-            storyY = TextPane(account, left, storyY, storyWidth,
-                Math.Max(U(44), storyBottom - storyY - instructionHeight - reservedStory));
-            instruction.SetBounds(left, storyY, storyWidth, Math.Min(instructionHeight, Math.Max(U(24), storyBottom - storyY - reservedStory)));
-            storyY = instruction.Bottom + U(6);
-            if (helpNote.Visible)
-                storyY = TextPane(helpNote, left, storyY, storyWidth,
-                    Math.Max(U(31), storyBottom - storyY - (exhibit.Visible ? evidenceReserve : 0) - (outputWithStory && showOutput ? U(78) : 0)));
-            if (exhibit.Visible && !caseClosed)
-            {
-                evidenceLine.Font = resultLine.Font;
-                evidenceLine.SetBounds(left, storyY, storyWidth, U(20));
-                storyY = TextPane(exhibit, left, evidenceLine.Bottom, storyWidth, storyBottom - evidenceLine.Bottom);
-                string heading = step >= SeasonExercise.Function ? "OBSERVATIONS" : "DESK EVIDENCE";
-                evidenceLine.Text = NeedsScroll(exhibit) ? heading + "   ·   Scroll for more" : heading;
-            }
-            if (!exportsWithWork) Buttons(exports, left, bottom - exportHeight, storyWidth);
-
-            int workY = pad;
-            if (caseClosed)
-            {
-                evidenceLine.Font = resultLine.Font;
-                evidenceLine.SetBounds(workX, workY, workWidth, U(20));
-                workY = TextPane(exhibit, workX, evidenceLine.Bottom, workWidth,
-                    bottom - evidenceLine.Bottom - FlowHeight(choices, workWidth) - cardsHeight);
-                evidenceLine.Text = NeedsScroll(exhibit) ? "CASE SLIP   ·   Scroll for more" : "CASE SLIP";
-            }
-            if (showEditor)
-            {
-                codeLine.SetBounds(workX, workY, workWidth, U(22));
-                workY = codeLine.Bottom;
-                editor.SetBounds(workX, workY, workWidth, Math.Max(U(54),
-                    Math.Min(editorHeight, bottom - workY - U(6) - actionHeight - cardsHeight - statusHeight - receiptReserve)));
-                workY = editor.Bottom + U(6);
-            }
-            workY = Buttons(clueInputs, workX, workY, workWidth);
-            workY = Buttons(actions, workX, workY, workWidth);
-            workY = Buttons(shutdownActions, workX, workY, workWidth);
-            if (disposition && showStatus)
-                workY = TextPane(status, workX, workY, workWidth, statusHeight);
-            workY = Buttons(reading, workX, workY, workWidth);
-            if (!loopReady) workY = Buttons(choices, workX, workY, workWidth);
-            workY = Buttons(finaleActions, workX, workY, workWidth);
-            workY = Buttons(playRow, workX, workY, workWidth);
-            if (exportsWithWork) workY = Buttons(exports, workX, workY, workWidth);
-            if (showStatus && !disposition)
-                workY = TextPane(status, workX, workY, workWidth, statusHeight);
-            if (strip.Visible)
-            {
-                strip.SetBounds(workX, workY, strip.WidthFor(workWidth), cardsHeight);
-                workY = strip.Bottom;
-            }
-            if (showOutput)
-            {
-                int x = outputWithStory ? left : workX;
-                int y = outputWithStory ? storyY : workY;
-                int width = outputWithStory ? storyWidth : workWidth;
-                int limit = (outputWithStory ? storyBottom : bottom) - y - U(22) -
-                    (loopReady ? FlowHeight(choices, workWidth) + U(7) : 0);
-                resultLine.SetBounds(x, y, width, U(22));
-                int afterOutput = TextPane(output, x, resultLine.Bottom, width, limit);
-                if (loopReady) Buttons(choices, workX, afterOutput, workWidth);
-                resultLine.Text = NeedsScroll(output)
-                    ? "OUTPUT AND CHECKS   ·   Scroll for more" : "OUTPUT AND CHECKS";
-            }
+            y = U(4);
+            y = Place(workPane, codeLine, y, workWidth, U(20));
+            int editorHeight = editor.Font.Height * 8 + U(5);
+            if (!compact) editorHeight = Math.Max(editorHeight, workPane.Height - U(step >= SeasonExercise.Finale ? 181 : 147));
+            y = Place(workPane, editor, y, workWidth, editorHeight);
+            y = Place(workPane, prediction, y, workWidth, prediction.PreferredHeight);
+            y = Buttons(workPane, clueInputs, y, workWidth);
+            y = Buttons(workPane, actions, y, workWidth);
+            y = Buttons(workPane, shutdownActions, y, workWidth);
+            y = Buttons(workPane, reading, y, workWidth);
+            y = Buttons(workPane, choices, y, workWidth);
+            y = Buttons(workPane, finaleActions, y, workWidth);
+            y = Buttons(workPane, playRow, y, workWidth);
+            y = Place(workPane, resultLine, y, workWidth, U(18));
+            y = Place(workPane, output, y, workWidth, Math.Max(U(63), Math.Min(U(210), workPane.Height - y - U(32))));
+            y = TextPane(workPane, status, y, workWidth, U(60));
+            workPane.AutoScrollMinSize = new Size(0, y);
         }
         finally { arranging = false; }
     }
@@ -1122,15 +1171,14 @@ internal sealed class SeasonDesk : Form
         string registerId = SeasonStory.RegisterId(radio.Route, radio.RouteFirstChoice);
         running = true;
         cancelled = false;
-        lastFailure = diagnostic = "";
-        hints = 0;
+        ClearTests();
+        runPrediction = prediction.Text.Trim();
         if (step >= SeasonExercise.Finale) retainedPracticeRecord = "";
         if (step is SeasonExercise.Checker or SeasonExercise.Practice)
         {
             if (sampleOnly) verdicts.Remove(value);
             else verdicts.Clear();
         }
-        helpNote.Clear();
         output.Clear();
         status.Text = "Running Python…";
         ShowStep(loadDraft: false);
@@ -1140,7 +1188,10 @@ internal sealed class SeasonDesk : Form
                 StreamOutput, () => cancelled, (radio.Route, radio.RouteFirstChoice), radio.SeasonKnown.Spare,
                 (firstClue.Text, secondClue.Text));
             if (IsDisposed) return;
-            output.Text = result.Output.TrimEnd().ReplaceLineEndings(Environment.NewLine);
+            tests = result.Tests;
+            string prefix = runPrediction.Length == 0 ? "" : $"Your prediction: {runPrediction}\nActual output:\n";
+            output.Text = (prefix + (result.Output.Length == 0 ? "(no output)" : result.Output.TrimEnd()))
+                .ReplaceLineEndings(Environment.NewLine);
             output.Select(0, 0);
             foreach (var (record, verdict) in result.RecordVerdicts) verdicts[record] = verdict;
             diagnostic = result.Diagnostic;
@@ -1152,7 +1203,13 @@ internal sealed class SeasonDesk : Form
             }
             status.Text = result.Feedback;
             if (result.Passed && !sampleOnly && !cancelled)
-                AdvanceExercise(step, source, registerId, result);
+            {
+                masteryStreak = assisted ? 0 : masteryStreak + 1;
+                assisted = false;
+                if (step is SeasonExercise.Loop or SeasonExercise.Finale) AdvanceExercise(step, source, registerId, result);
+                else advanceExercise = () => AdvanceExercise(step, source, registerId, result);
+            }
+            else if (!cancelled && !result.Passed) masteryStreak = 0;
             Save();
         }
         catch (Exception ex) { status.Text = "Could not run Python. " + ex.Message; }
@@ -1165,6 +1222,9 @@ internal sealed class SeasonDesk : Form
                 if (closeAfterRun) Close();
                 else if (radio.SeasonStep == SeasonExercise.Complete && !showFinished) play.Focus();
                 else if (LoopReady) proceed.Focus();
+                else if (advance.Visible) advance.Focus();
+                if (output.Visible && workPane.VerticalScroll.Visible) workPane.ScrollControlIntoView(output);
+                if (!cancelled && !closeAfterRun) _ = tutor.CoachAsync(1, unsolicited: true);
             }
         }
     }
@@ -1179,6 +1239,7 @@ internal sealed class SeasonDesk : Form
     private async Task PlayAsync()
     {
         if (running || radio.SeasonFinaleChecks != 7 || radio.SeasonFinale.Length == 0) return;
+        tutor.InvalidateTurn();
         playing = running = true;
         showFinished = false;
         pendingPrompt = "";
@@ -1291,6 +1352,7 @@ internal sealed class SeasonDesk : Form
 
     private void Replay()
     {
+        tutor.InvalidateTurn();
         radio.SeasonReplays++;
         if (radio.SeasonReplays == 1) Pin(SeasonStory.Strips(1));
         status.Text = $"Replay {radio.SeasonReplays} printed on the desk beside the tray.";
@@ -1306,6 +1368,7 @@ internal sealed class SeasonDesk : Form
             status.Text = "Type a short new question ending in a question mark.";
             return;
         }
+        tutor.InvalidateTurn();
         var earlier = Questions().Select(q => q.Question).ToList();
         var reply = SeasonStory.IrisRespond(question, earlier, PrivateDraft);
         string answer = reply.Text;
@@ -1327,9 +1390,12 @@ internal sealed class SeasonDesk : Form
     {
         var submitted = new SeasonStory.Reading(Voice(copperVoice), Voice(drumVoice), SelectedPin(copperPin),
             SelectedPin(drumPin), countBox.Text, transferBox.Text);
+        tutor.InvalidateTurn();
         string? problem = SeasonStory.ReadingProblem(submitted, radio.SeasonReplays, Questions(), radio.SeasonKnown);
         if (problem != null)
         {
+            readingSubmitted = true;
+            RefreshChecks();
             status.Text = problem;
             Save();
             return;
@@ -1371,10 +1437,12 @@ internal sealed class SeasonDesk : Form
 
     private void Next(int step)
     {
-        lastFailure = diagnostic = ""; helpNote.Clear(); radio.SeasonStep = step;
+        radio.SeasonStep = step;
+        ClearTests();
+        prediction.Clear();
+        storyPane.AutoScrollPosition = workPane.AutoScrollPosition = Point.Empty;
         if (step == SeasonExercise.Function) radio.SeasonLoopReceipt = "";
         radio.SeasonDraft = Starter(step);
-        hints = 0;
         output.Clear();
         ShowStep();
         Save();
@@ -1406,50 +1474,6 @@ internal sealed class SeasonDesk : Form
     private void PinEarnedConclusions()
     {
         foreach (string conclusion in SeasonStory.EarnedConclusions(radio.SeasonKnown, radio.RouteEvidence)) Pin(conclusion);
-    }
-
-    private void ShowHelp()
-    {
-        int step = Math.Min(radio.SeasonStep, SeasonExercise.Finale);
-        hints = Math.Min(3, hints + 1);
-        radio.RecordSeasonHelp(step, hints);
-        string worked = SeasonExercise.Worked(step, radio.SeasonChecker);
-        if (step == SeasonExercise.Finale)
-            worked = "def inspect(clue):\n    if clue == \"marked\":\n        return \"The key has a crest.\"\n    return \"The key is blank.\"\n\n# Use your own clue and endings.";
-        string clue = step switch
-        {
-            SeasonExercise.Register => "input() returns what you typed. Give the result a variable name, then print that variable.",
-            SeasonExercise.Checker => "startswith() tests the beginning of the record. With or, either test can be true to enter the first branch. An issued fare shows payment. A punch shows boarding.",
-            SeasonExercise.Loop => "Inside the loop, record is the current row. Indent print under for so it runs for each row.",
-            SeasonExercise.Function => "Use in to ask whether the dock number also appears in boat. Use and to keep the duplicate check.",
-            SeasonExercise.Practice => "Choose a changed input. The same script reads it and prints what kind of record it is.",
-            _ => "In inspect, compare clue with one of your test values and return a finding. Use a different return for the other clue."
-        };
-        string secondHint = step switch
-        {
-            SeasonExercise.Register => "Replace the comment with print(register).",
-            SeasonExercise.Checker => "Try removing the ISSUED check from the first if. elif can handle it as UNUSED.",
-            SeasonExercise.Loop => "Inside for, try: print(\"BOARDED\", record)",
-            SeasonExercise.Function => "Try: if number in boat and number not in counted:",
-            SeasonExercise.Finale => "Give inspect two return statements, then fill both ending variables with different sentences.",
-            _ => clue
-        };
-        if (step == SeasonExercise.Checker && lastFailure.Contains(SeasonExercise.Records[^1], StringComparison.Ordinal))
-        {
-            clue = "Look at the loose dock half. What can a single stamp tell you about boarding without the boat half?";
-            secondHint = "Compare the dock half with the fare. The fare was issued for a trip. The dock half alone leaves what happened unknown.";
-        }
-        if (step == SeasonExercise.Loop && lastFailure == SeasonExercise.IncompleteLoopRow)
-        {
-            clue = "You already printed three rows. Compare each line with its input, including the transfer number and dock or boat stamp.";
-            secondHint = "Print the whole input string beside BOARDED. If you split it into words, check that the number and stamp are still present.";
-        }
-        helpNote.Text = (hints == 3 && worked.Length != 0 ? "Worked example\n" + worked :
-            hints == 1 && diagnostic.Length != 0 ? RadioDesk.ExplainPythonError(diagnostic) :
-            hints == 2 ? secondHint : clue).ReplaceLineEndings(Environment.NewLine);
-        helpNote.Select(0, 0);
-        ArrangeDesk();
-        Save();
     }
 
     private void Restore()
@@ -1537,7 +1561,8 @@ internal sealed class SeasonDesk : Form
         box.Dock = DockStyle.None;
         box.Multiline = true;
         box.ReadOnly = readOnly;
-        box.ScrollBars = ScrollBars.None;
+        box.ScrollBars = ScrollBars.Vertical;
+        FieldTheme.UseDarkScrollBar(box);
         box.BorderStyle = BorderStyle.FixedSingle;
         box.BackColor = Color.FromArgb(22, 34, 44);
         box.ForeColor = Color.FromArgb(226, 226, 212);

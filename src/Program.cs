@@ -7,6 +7,11 @@ internal static class Program
     {
         if (args is ["--check-tutor-lifecycle", var lifecycleReceipt])
             return FieldDeskCheck.Lifecycle(lifecycleReceipt).GetAwaiter().GetResult();
+        if (args is ["--compare-tutor", var comparison])
+        {
+            try { return FieldDeskCheck.Compare(comparison).GetAwaiter().GetResult(); }
+            finally { LocalTutor.Shutdown(); }
+        }
         if (args is ["--check-field-desk", var destination])
         {
             try { return FieldDeskCheck.Run(destination).GetAwaiter().GetResult(); }
@@ -22,7 +27,7 @@ internal static class Program
             {
                 Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", Path.Combine(Path.GetDirectoryName(Path.GetFullPath(receipt))!, "self-test-" + Guid.NewGuid().ToString("N")));
                 Acceptance.RunAsync().GetAwaiter().GetResult();
-                File.WriteAllText(receipt, "PASS: bundled Python I/O, errors and interruption; radio wording, branches and save recovery; records-room checker, shutdown investigation, four authored mystery scenarios, and field desk source validation.");
+                File.WriteAllText(receipt, "PASS: bundled Python I/O, errors and interruption; radio opening, deduction, branches and save compatibility; director gating, tiering and cancellation; records-room checker, shutdown investigation, four authored mystery scenarios, and field desk source validation.");
                 return 0;
             }
             catch (Exception ex)
@@ -31,6 +36,9 @@ internal static class Program
                 return 1;
             }
         }
+
+        if (args.Length > 0 && args[0].StartsWith("--", StringComparison.Ordinal))
+            return 2;
 
         // Test seam: an isolated save directory gets its own single-instance scope so parallel test sessions can run.
         string? saveScope = Environment.GetEnvironmentVariable("KESTREL_SAVE_DIR");

@@ -10,6 +10,7 @@ internal static class FieldDeskCheck
             string[] cards = ["The closure plate says 2011.", "The calendar in the night log says 1998."];
             var timer = System.Diagnostics.Stopwatch.StartNew();
             await FieldReference.AnswerAsync(cards, "When did the station close?", CancellationToken.None);
+            if (!LocalTutor.HasModelFiles || !LocalTutor.IsWarm) throw new IOException("The local tutor did not report readiness.");
             int process = LocalTutor.WorkerId ?? throw new IOException("Missing active server.");
             using var owned = System.Diagnostics.Process.GetProcessById(process);
             lines.Add($"Cold request {timer.Elapsed.TotalSeconds:F2} seconds, server {process}.");
@@ -23,11 +24,146 @@ internal static class FieldDeskCheck
             LocalTutor.Shutdown();
             if (!owned.WaitForExit(5000) || LocalTutor.WorkerId != null) throw new IOException("Owned server remained alive.");
             lines.Add("PASS: cancellation stopped the active request and released its server.");
+            await LocalTutor.WarmUpAsync(CancellationToken.None);
+            if (!LocalTutor.IsWarm) throw new IOException("Background warm-up did not prepare a new server.");
+            LocalTutor.Shutdown();
+            if (LocalTutor.IsWarm) throw new IOException("The worker still reports ready after shutdown.");
+            lines.Add("PASS: background warm-up reached readiness and shutdown cleared it.");
         }
         catch (Exception ex) { lines.Add("FAIL: " + ex.Message); }
         finally { LocalTutor.Shutdown(); File.WriteAllLines(path, lines); }
         return lines[^1].StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
     }
+    private sealed record OpeningProbe(string Name, string Scene, string Expected, string Source = "",
+        string? Question = null, string? ExpectedText = null, string[]? Evidence = null, string? Input = null);
+
+    internal static async Task<int> Compare(string destination)
+    {
+        const string contact = "radio.contact", date = "radio.date", gap = "radio.discrepancy";
+        const string op = "radio.route.operator", archive = "radio.route.archive";
+        const string stale = "previous_request = \"What is today's date?\"\nnext_request = \"Where are you transmitting from?\"\nprint(previous_request)";
+        const string mystery = """
+            def inspect(clue):
+                return "A paper label." if clue == "marked" else "A loose thread."
+            print("The Locked Parcel")
+            print("The parcel is warm.")
+            clue = input("Which object? ")
+            print(inspect(clue))
+            choice = input("Decision? ")
+            print("The parcel stays shut." if choice == "1" else "The sender knocks.")
+            """;
+        OpeningProbe[] scenarios =
+        [
+            new("buffered hail", contact, "echo", "print(\"Anyone there?\")"),
+            new("unterminated string", contact, "syntax", "print(\"Kestrel, do you read?)"),
+            new("missing variable", op, "name", "print(next_requst)"),
+            new("comment-only starter", date, "comment", "# Example: print(\"Your words\")"),
+            new("route choice stakes", "radio.choice", "signals", Question: "Which choice is the right one?"),
+            new("stale operator request", op, "stale", stale),
+            new("edited archive request still prints previous", archive, "stale",
+                stale.Replace("Where are you transmitting from?", "Read the final sign-off.", StringComparison.Ordinal)),
+            new("incorrect gap", gap, "discrepancy", "print(2011 - 1999)", Evidence: [RadioState.BrassPlate]),
+            new("stuck on the next step", op, "operator", Question: "I'm stuck, what should I change next?"),
+            new("why a closed station is answering", date, "why", Question: "Why is a closed station answering?", Evidence: [RadioState.BrassPlate]),
+            new("Python concept", op, "lesson-", Question: "What does the equals sign do when I assign a value to a variable?",
+                ExpectedText: "The equals sign assigns the value"),
+            new("unearned story fact", contact, "", Question: "Who is Iris?"),
+            new("hardcoded register", "season.register", "register", "print('D8')", Input: "D8"),
+            new("issued fare falls through or", "season.checker", "checker", SeasonExercise.Starter(SeasonExercise.Checker), Input: ""),
+            new("loop indentation failure", "season.loop", "loop", "for row in [1, 2]:\nprint(row)", Input: ""),
+            new("dock only stub counted", "season.function", "function", SeasonExercise.Starter(SeasonExercise.Function), Input: ""),
+            new("shutdown voice pin", "season.reading", "reading", Question: "I’m stuck, what should I try next?"),
+            new("identical findings", "season.finale", "findings",
+                mystery.Replace("A loose thread.", "A paper label.", StringComparison.Ordinal), Input: ""),
+            new("identical endings", "season.finale", "endings",
+                mystery.Replace("The sender knocks.", "The parcel stays shut.", StringComparison.Ordinal), Input: ""),
+            new("unearned shutdown story fact", "season.reading", "", Question: "Whose is the fourth mug?")
+        ];
+
+        using var runner = new RadioRunner();
+        var director = new FieldDirector();
+        var rows = new List<object>();
+        var times = new List<double>();
+        int modelMatches = 0, finalMatches = 0, fixedMatches = 0, fallbackCount = 0, abstentions = 0;
+        bool usedModelForAll = true, spoilerAbstained = true;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var probe in scenarios)
+        {
+            (string Key, string Label, bool? Passed)[] checks;
+            string output, error;
+            if (probe.Input != null)
+            {
+                int step = probe.Scene switch
+                {
+                    "season.register" => SeasonExercise.Register,
+                    "season.checker" => SeasonExercise.Checker,
+                    "season.loop" => SeasonExercise.Loop,
+                    "season.function" => SeasonExercise.Function,
+                    _ => SeasonExercise.Finale
+                };
+                var receipt = await SeasonExercise.VerifyAsync(runner, step, probe.Source, probe.Input, "D8").ConfigureAwait(false);
+                checks = [.. receipt.Tests.Select(test => (test.Key, test.Key, (bool?)test.Value)),
+                    .. receipt.RecordVerdicts.Select(row => (row.Record, row.Record, (bool?)row.Verdict.Equals(
+                        SeasonExercise.Expected(row.Record), StringComparison.OrdinalIgnoreCase)))];
+                output = receipt.Output;
+                error = receipt.Diagnostic;
+            }
+            else
+            {
+                RunResult? run = probe.Source.Length == 0 ? null : await runner.RunAsync(probe.Source, _ => { }).ConfigureAwait(false);
+                checks = RadioState.Checks(probe.Scene, run);
+                output = run?.Output ?? "";
+                error = run?.Error ?? "";
+            }
+            var context = new DirectorContext(probe.Scene, rows.Count + 1, probe.Evidence ?? [], probe.Source,
+                output, error, string.Join(", ", checks.Select(c => $"{c.Key}: {c.Passed}")),
+                checks.Where(c => c.Passed == false).Select(c => c.Key).ToArray(),
+                LessonLevel: probe.Scene.StartsWith("radio.route", StringComparison.Ordinal) ? 2 : 0);
+            var fixedCard = FieldDirector.FixedHint(context);
+            bool cold = !LocalTutor.IsWarm;
+            var reply = probe.Question == null
+                ? await director.CoachAsync(context, CancellationToken.None).ConfigureAwait(false)
+                : await director.AskAsync(context, probe.Question, CancellationToken.None).ConfigureAwait(false);
+            var selection = reply.Selection;
+            DirectorCard? chosen = selection.Index > 0 ? reply.Shortlist[selection.Index - 1] : null;
+            bool Matches(string? id, string? text) => probe.Expected.Length == 0 ? id == null
+                : id != null && (probe.ExpectedText == null ? id == probe.Expected
+                    : id.StartsWith(probe.Expected, StringComparison.Ordinal) && text?.Contains(probe.ExpectedText, StringComparison.Ordinal) == true);
+            bool modelMatch = selection.ModelUsed && selection.Error == null && Matches(chosen?.Id, chosen?.Text);
+            bool finalMatch = Matches(reply.CardId, reply.Text);
+            bool fixedMatch = Matches(fixedCard.Id, fixedCard.Text);
+            if (modelMatch) modelMatches++;
+            if (finalMatch) finalMatches++;
+            if (fixedMatch) fixedMatches++;
+            if (reply.UsedFallback) fallbackCount++;
+            if (selection.Abstained) abstentions++;
+            if (probe.Expected.Length == 0) spoilerAbstained &= selection.Abstained && reply.Text == FieldDirector.MissingFor(probe.Scene);
+            usedModelForAll &= selection.ModelUsed && selection.Error == null;
+            times.Add(selection.ElapsedSeconds);
+            rows.Add(new { probe.Name, probe.Scene, probe.Source, probe.Question, probe.Expected, probe.ExpectedText,
+                Checks = checks.Select(c => new { c.Key, c.Label, c.Passed }), Cold = cold, reply.Shortlist,
+                ModelCard = chosen, FinalCardId = reply.CardId, FinalText = reply.Text, FixedCard = fixedCard,
+                ModelMatch = modelMatch, FinalMatch = finalMatch, FixedMatch = fixedMatch, reply.UsedFallback, reply.Selection });
+        }
+
+        var unavailable = new FieldDirector((_, _, _) => Task.FromResult(new FieldSelection(0, null, "", 0,
+            false, false, false, "Unavailable")));
+        var fallbackContext = new DirectorContext(contact, 1, [], Output: RadioState.BufferedHail, FailedChecks: ["hail"]);
+        var fallback = await unavailable.CoachAsync(fallbackContext, CancellationToken.None).ConfigureAwait(false);
+        var noWorkerAsk = await unavailable.AskAsync(fallbackContext, "What does the station want?", CancellationToken.None).ConfigureAwait(false);
+        var cancelled = await unavailable.CoachAsync(fallbackContext, new CancellationToken(true)).ConfigureAwait(false);
+        bool fallbackPass = fallback.UsedFallback && fallback.CardId == "echo" && noWorkerAsk.UsedFallback && noWorkerAsk.CardId == "contact";
+        bool cancelPass = cancelled.Selection.Cancelled && cancelled.Text == null;
+        double[] warm = times.Skip(1).ToArray();
+        var summary = new { ScenarioCount = rows.Count, ModelMatches = modelMatches, DisplayedMatches = finalMatches,
+            FixedMatches = fixedMatches, ColdSeconds = times[0], WarmSeconds = warm, WarmMeanSeconds = warm.Average(),
+            Fallbacks = fallbackCount, Abstentions = abstentions, UsedModelForAll = usedModelForAll, SpoilerAbstained = spoilerAbstained,
+            FallbackPass = fallbackPass, CancelPass = cancelPass, TotalSeconds = timer.Elapsed.TotalSeconds };
+        File.WriteAllText(destination, System.Text.Json.JsonSerializer.Serialize(new { Summary = summary, Scenarios = rows },
+            new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        return usedModelForAll && spoilerAbstained && fallbackPass && cancelPass ? 0 : 1;
+    }
+
     private sealed record Example(string Group, string Scope, string Question, string? Expected);
     internal static int ExportHoldout(string input, string output)
     {

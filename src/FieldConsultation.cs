@@ -151,9 +151,16 @@ internal sealed class DeskNavigationButton : Button
 
 internal sealed class DeskComboBox : ComboBox
 {
+    private readonly Chevron chevron = new();
+
     public DeskComboBox()
     {
-        if (!SystemInformation.HighContrast) DrawMode = DrawMode.OwnerDrawFixed;
+        if (!SystemInformation.HighContrast)
+        {
+            DrawMode = DrawMode.OwnerDrawFixed;
+            Controls.Add(chevron);
+        }
+        FieldTheme.UseDarkScrollBar(this);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -175,7 +182,8 @@ internal sealed class DeskComboBox : ComboBox
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        BeginInvoke(ClearAutomaticSelection);
+        ArrangeChevron();
+        BeginInvoke(() => { ClearAutomaticSelection(); ArrangeChevron(); });
     }
 
     protected override void OnDropDownClosed(EventArgs e)
@@ -217,45 +225,78 @@ internal sealed class DeskComboBox : ComboBox
     {
         base.OnFontChanged(e);
         ItemHeight = Font.Height + 4;
+        ArrangeChevron();
+        if (IsHandleCreated) BeginInvoke(ArrangeChevron);
     }
 
     protected override void OnSizeChanged(EventArgs e)
     {
         base.OnSizeChanged(e);
-        Invalidate();
+        ArrangeChevron();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible && IsHandleCreated) BeginInvoke(ArrangeChevron);
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ComboInfo
+    {
+        public int Size;
+        public NativeRect Item, Button;
+        public int ButtonState;
+        public nint ComboWindow, EditWindow, ListWindow;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left, Top, Right, Bottom;
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern nint GetDC(nint hwnd);
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern int ReleaseDC(nint hwnd, nint dc);
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern int GetSystemMetricsForDpi(int index, uint dpi);
+    private static extern bool GetComboBoxInfo(nint window, ref ComboInfo info);
 
-    protected override void WndProc(ref Message m)
+    private void ArrangeChevron()
     {
-        const int Paint = 0x000F, Print = 0x0317, PrintClient = 0x0318;
-        if (m.Msg is Paint or Print or PrintClient && !Focused) ClearAutomaticSelection();
-        base.WndProc(ref m);
-        if (SystemInformation.HighContrast || !IsHandleCreated || m.Msg is not (Paint or Print or PrintClient)) return;
-        nint dc = m.Msg == Paint ? GetDC(Handle) : m.WParam;
-        if (dc == 0) return;
-        try
+        if (!IsHandleCreated || SystemInformation.HighContrast || chevron?.Parent != this) return;
+        var info = new ComboInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<ComboInfo>() };
+        if (!GetComboBoxInfo(Handle, ref info)) return;
+        int nativeW = Math.Max(0, info.Button.Right - info.Button.Left);
+        int h = Math.Max(1, info.Button.Bottom - info.Button.Top);
+        int targetW = Math.Max(nativeW, Math.Min(Math.Max(18, Width / 3), (int)Math.Round(h * 0.65)));
+        int left = Math.Max(1, info.Button.Right - targetW);
+        chevron.Bounds = new Rectangle(left, info.Button.Top, Math.Max(1, info.Button.Right - left), h);
+        chevron.BringToFront();
+        chevron.Invalidate();
+    }
+
+    private sealed class Chevron : Control
+    {
+        public Chevron()
         {
-            using var g = Graphics.FromHdc(dc);
-            int width = GetSystemMetricsForDpi(2 /* SM_CXVSCROLL */, (uint)DeviceDpi);
-            var bounds = new Rectangle(Width - width - 1, 1, width, Height - 2);
-            if (RightToLeft == RightToLeft.Yes) bounds.X = 1;
-            using var surface = new SolidBrush(Color.FromArgb(48, 63, 62));
-            using var arrow = new SolidBrush(Enabled ? Color.FromArgb(231, 226, 210) : SystemColors.GrayText);
-            g.FillRectangle(surface, bounds);
-            using var frame = new Pen(Color.FromArgb(88, 103, 98));
-            g.DrawRectangle(frame, 0, 0, Width - 1, Height - 1);
-            int x = bounds.X + bounds.Width / 2, y = bounds.Y + bounds.Height / 2;
-            int radius = Math.Max(3, width / 5);
-            g.FillPolygon(arrow, [new Point(x - radius, y - 2), new Point(x + radius, y - 2), new Point(x, y + radius - 1)]);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            AccessibleRole = AccessibleRole.None;
+            BackColor = Color.FromArgb(48, 63, 62);
         }
-        finally { if (m.Msg == Paint) ReleaseDC(Handle, dc); }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x0084 /* WM_NCHITTEST */) message.Result = -1; // HTTRANSPARENT
+            else base.WndProc(ref message);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using var arrow = new SolidBrush(Enabled ? Color.FromArgb(231, 226, 210) : SystemColors.GrayText);
+            int x = Width / 2, y = Height / 2;
+            int radius = Math.Max(4, Math.Min(Width / 3, Height / 5));
+            int depth = Math.Max(3, radius * 2 / 3);
+            e.Graphics.FillPolygon(arrow, [new Point(x - radius, y - depth / 2), new Point(x + radius, y - depth / 2), new Point(x, y + depth)]);
+        }
     }
 }
 
@@ -267,12 +308,29 @@ internal static class FieldTheme
     [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
     private static extern int SetWindowTheme(nint hwnd, string? appName, string? partList);
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowScrollBar(nint window, int bar, bool show);
+
     internal static void UseDarkScrollBar(Control control)
     {
         void ApplyTheme() => SetWindowTheme(control.Handle, SystemInformation.HighContrast ? null : "DarkMode_Explorer", null);
         control.HandleCreated += (_, _) => ApplyTheme();
         if (control.IsHandleCreated) ApplyTheme();
+
+        if (control is not TextBox box) return;
+        void Fit()
+        {
+            if (!box.IsHandleCreated || box.ScrollBars != ScrollBars.Vertical) return;
+            int lines = box.GetLineFromCharIndex(box.TextLength) + 1;
+            ShowScrollBar(box.Handle, 1, lines * box.Font.Height > box.ClientSize.Height - 4);
+        }
+        box.HandleCreated += (_, _) => Fit();
+        box.TextChanged += (_, _) => Fit();
+        box.SizeChanged += (_, _) => Fit();
+        box.FontChanged += (_, _) => Fit();
+        Fit();
     }
+
     internal static void UseDarkTitleBar(Form form)
     {
         void ApplyTitleBar() { int dark = 1; DwmSetWindowAttribute(form.Handle, 20, ref dark, sizeof(int)); }
@@ -323,6 +381,7 @@ internal static class FieldTheme
             hint.Hide();
             hint.Tag = null;
         }
+        control.Click += (_, _) => { HideHint(); hint.Hide(); hint.Tag = null; };
         bool hovered = false;
         control.MouseEnter += (_, _) => { hovered = true; ShowHint(control); };
         control.MouseMove += (_, _) =>

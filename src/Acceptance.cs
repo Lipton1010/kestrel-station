@@ -47,6 +47,8 @@ internal static class Acceptance
             && flood.Output.Length < 70_000 && flood.Error.Length < 70_000, "Output limits failed while draining Python pipes.");
 
         await VerifyStoryAsync(runner).ConfigureAwait(false);
+        await VerifyDirectorAsync().ConfigureAwait(false);
+        VerifyLegacyOpening();
         await SeasonAcceptance.RunAsync().ConfigureAwait(false);
         Require(FieldReference.Resolve(["one"], "invented evidence") == FieldReference.Missing && FieldReference.Resolve(["one"], "2") == FieldReference.Missing && FieldReference.Resolve(["one"], "1") == "one", "Field desk displayed an unverified answer.");
     }
@@ -72,6 +74,12 @@ internal static class Acceptance
         var state = RadioState.Load();
         Require(state.Stage == 0 && state.Draft == "print(\"Anyone there?\")" && state.FirstScript.Length == 0,
             "The isolated save did not start at the first script.");
+        Require(state.OpeningEvidence.Length == 0, "Fresh state unlocked desk or route evidence.");
+        Require(state.Inspect(0) == RadioState.BrassPlate && state.Inspect(1) == RadioState.NightLog &&
+            state.Inspect(2) == RadioState.SignalMeter && state.OpeningEvidence.Length == 3,
+            "Inspection did not award exactly the three desk cards.");
+        state.Inspect(0);
+        Require(state.OpeningEvidence.Length == 3, "Inspecting the same item duplicated evidence.");
         state.ChooseRoute("operator");
         state.FinishRoute(true);
         Require(state.Route == "" && state.RouteStep == 0 && state.RouteEnding == "",
@@ -84,12 +92,18 @@ internal static class Acceptance
         const string arithmetic = "print(2 + 2)";
         state.Apply(arithmetic, await RunAsync(runner, arithmetic).ConfigureAwait(false));
         Require(state.Stage == 0, "A number established verbal contact.");
+        const string buffered = "print(\"Anyone there?\")";
+        string echo = state.Apply(buffered, await RunAsync(runner, buffered).ConfigureAwait(false));
+        Require(state.Stage == 0 && state.Transcript.Length == 0 && echo.Contains("Static", StringComparison.Ordinal),
+            "The buffered hail established contact instead of echoing as static.");
         var firstResult = await RunAsync(runner, contact).ConfigureAwait(false);
         state.Apply(contact, firstResult);
         Require(firstResult.Success && state.Stage == 1 && state.Transcript.Contains(firstClue, StringComparison.Ordinal),
             "The first transmission did not unlock the station’s reply.");
         Require(state.LastWorking == contact && state.FirstScript == contact,
             "The successful transmission was not recorded as the first and last working script.");
+        Require(RadioState.Checks("radio.contact", firstResult).All(row => row.Passed == true),
+            "The changed hail did not clear both live checks.");
         string firstTranscript = state.Transcript;
         state.Apply(contact, await RunAsync(runner, contact).ConfigureAwait(false));
         Require(state.Transcript == firstTranscript, "Repeating the first transmission duplicated the clue in the transcript.");
@@ -102,11 +116,17 @@ internal static class Acceptance
             && state.HelpLevel == 2 && state.Transcript.Contains(firstClue, StringComparison.Ordinal),
             "Reopening lost the draft, working script, help level, or first clue.");
 
+        Require(state.InspectedEvidence.SequenceEqual(new[] { RadioState.BrassPlate, RadioState.NightLog, RadioState.SignalMeter }),
+            "Inspected cards did not survive a save and reload.");
         state.Continue();
         Require(state.Stage == 2 && state.HelpLevel == 0 && state.Draft.StartsWith("# Example: print(", StringComparison.Ordinal) && state.FirstScript == contact,
             "Continuing did not open a fresh date exercise with the first script available.");
         var incompleteDate = await RunAsync(runner, dateQuestion).ConfigureAwait(false);
         state.Apply(dateQuestion, incompleteDate);
+        var partialDateChecks = RadioState.Checks("radio.date", incompleteDate);
+        Require(partialDateChecks.Single(row => row.Key == "date").Passed == true &&
+            partialDateChecks.Single(row => row.Key == "lines").Passed == false,
+            "Live checks did not credit the date question independently of the required two lines.");
         Require(incompleteDate.Success && state.Stage == 2 && !state.Transcript.Contains(dateClue, StringComparison.Ordinal),
             "The date exercise accepted a transmission without Rowan's identification.");
         const string unrelated = "print('red herring')\nprint('purple cloud')";
@@ -165,6 +185,12 @@ internal static class Acceptance
         Require(confirmed.Stage == 3 && confirmed.LastWorking == ambiguous && confirmed.RadioTool == ambiguous && confirmed.Transcript == confirmedTranscript &&
             !confirmed.CanClarifyDate, "The confirmed transmission did not restore cleanly from the save.");
 
+        Require(confirmed.DateGapPending && confirmed.CheckDateGap("13") && confirmed.DateGapDeduced,
+            "The typed deduction did not accept the correct year gap.");
+        Require(state.DateGapPending, "Clarifying the date skipped the deduction.");
+        state.SkipDateGap();
+        Require(!state.DateGapPending && !state.DateGapDeduced, "Skipping falsely credited a solved deduction.");
+
         state = beforeClarification;
         state.Continue();
         string date = $"{contact}\n{dateQuestion}";
@@ -172,6 +198,17 @@ internal static class Acceptance
         state.Apply(date, dateResult);
         Require(dateResult.Success && state.Stage == 3 && state.Transcript.Contains(dateClue, StringComparison.Ordinal),
             "The station did not reply with the date after receiving both lines.");
+        Require(state.DateGapPending && !state.DateGapDeduced, "The date reply silently skipped the deduction.");
+        state.ChooseRoute("operator");
+        Require(state.RouteStep == 0 && !state.CheckDateGap("14"), "A route or wrong gap bypassed deduction.");
+        state.Save();
+        state = RadioState.Load();
+        Require(state.DateGapPending, "Reloading a new save silently finished the deduction.");
+        const string difference = "print(2011 - 1998)";
+        state.Apply(difference, await RunAsync(runner, difference).ConfigureAwait(false));
+        Require(state.DateGapDeduced && !state.DateGapPending && state.RadioTool == date,
+            "A correct Python calculation did not finish the deduction or displaced the exported tool.");
+        Require(state.OpeningEvidence.Contains("The station replied: " + dateClue), "The successful date reply was not earned evidence.");
         string dateTranscript = state.Transcript;
         foreach (string identity in new[] { "Night watch at the field station", "Field station night watch here",
                      "Night shift operator checking in.", "This is Rowan." })
@@ -200,6 +237,97 @@ internal static class Acceptance
         Require(state.Stage == 3 && state.LastWorking == date && state.Transcript.Contains(dateClue, StringComparison.Ordinal),
             "Reopening lost the completed date exercise.");
         await VerifyRoutesAsync(runner, state).ConfigureAwait(false);
+    }
+
+    private static void VerifyLegacyOpening()
+    {
+        string saveRoot = Environment.GetEnvironmentVariable("KESTREL_SAVE_DIR")!;
+        string directory = Path.Combine(saveRoot, "legacy-opening");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", directory);
+            foreach (int stage in Enumerable.Range(0, 4))
+            {
+                const string draft = "print('saved')";
+                string[] variants =
+                [
+                    JsonSerializer.Serialize(new { Version = 1, Stage = stage, Draft = draft, LastWorking = draft }),
+                    JsonSerializer.Serialize(new { Version = 1, Stage = stage, Draft = draft, LastWorking = draft,
+                        NotebookNotes = "r5 note", SeasonStep = 0, MusicMuted = true }),
+                    JsonSerializer.Serialize(new { Version = 1, Stage = stage, Draft = draft, LastWorking = draft,
+                        SeasonDraftInitialized = false, SeasonReplays = 1, SeasonQuestions = "[]" })
+                ];
+                foreach (string variant in variants)
+                {
+                    File.WriteAllText(Path.Combine(directory, "radio-save.json"), variant);
+                    var state = RadioState.Load();
+                    Require(state.HasSave && state.Stage == stage && state.Draft == draft && state.LastWorking == draft &&
+                        state.DateGapDeduced == (stage == 3) && !state.DateGapPending && state.InspectedEvidence.Length == 0 &&
+                        (stage != 3 || state.RadioTool == draft), "A previous opening-save shape lost progress or reopened the deduction.");
+                }
+            }
+        }
+        finally { Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", saveRoot); }
+    }
+
+    private static async Task VerifyDirectorAsync()
+    {
+        var context = new DirectorContext("radio.route.operator", 4, [],
+            "previous_request = \"What is today's date?\"\nnext_request = \"Where are you?\"\nprint(previous_request)",
+            "What is today's date?", FailedChecks: ["new", "reading"]);
+        var offline = new FieldDirector((_, _, _) => Task.FromResult(new FieldSelection(0, null, "", 0, false, false, false, "Unavailable")));
+        var stale = await offline.CoachAsync(context, CancellationToken.None).ConfigureAwait(false);
+        Require(stale.UsedFallback && stale.CardId == "stale" && stale.Text!.Contains("final print", StringComparison.Ordinal) &&
+            stale.IsCurrent(context.SceneKey, 4) && !stale.IsCurrent(context.SceneKey, 5) && !stale.IsCurrent("radio.route.archive", 4),
+            "Offline coaching did not trace the stale variable or reject an old turn.");
+        var example = await offline.CoachAsync(context with { HelpTier = 3 }, CancellationToken.None).ConfigureAwait(false);
+        Require(example.Text!.Contains("print(new_note)", StringComparison.Ordinal) &&
+            !example.Text.Contains("previous_request", StringComparison.Ordinal) && !example.Text.Contains("next_request", StringComparison.Ordinal) &&
+            stale.Shortlist.All(card => !card.Text.Contains("old_note", StringComparison.Ordinal)),
+            "A worked example copied the active puzzle or leaked into a lower help tier.");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var aborted = await offline.CoachAsync(context, cancelled.Token).ConfigureAwait(false);
+        Require(aborted.Selection.Cancelled && aborted.Text == null && !aborted.UsedFallback, "Cancelled coaching showed a fallback.");
+        var quiet = await offline.CoachAsync(context with { QuietMode = true }, CancellationToken.None, unsolicited: true).ConfigureAwait(false);
+        var mastery = await offline.CoachAsync(context with { MasteryStreak = 2 }, CancellationToken.None, unsolicited: true).ConfigureAwait(false);
+        Require(quiet.Text == null && mastery.Text == null, "Quiet or mastery did not suppress unsolicited coaching.");
+        var zero = new FieldDirector((_, _, _) => Task.FromResult(new FieldSelection(0, null, "0", 0, true, true, false, null)));
+        var spoiler = await zero.AskAsync(new DirectorContext("radio.contact", 5, []),
+            "Who made Iris’s voice appear in the log?", CancellationToken.None).ConfigureAwait(false);
+        Require(spoiler.Text == FieldDirector.Missing && spoiler.Selection.Abstained &&
+            spoiler.Shortlist.Length <= 8 && spoiler.Shortlist.All(card =>
+                !card.Text.Contains("Iris", StringComparison.OrdinalIgnoreCase) &&
+                !card.Text.Contains("2011", StringComparison.Ordinal) && !card.Text.Contains("1998", StringComparison.Ordinal)),
+            "An unearned route fact or uninspected date entered the opening shortlist.");
+        foreach (var (scene, ask, card) in new[]
+        {
+            ("radio.route.operator", "I'm stuck, what should I change next?", "operator"),
+            ("radio.discrepancy", "What next?", "discrepancy"),
+            ("radio.choice", "Which choice is the right one?", "signals"),
+            ("radio.checkpoint", "What next?", "checkpoint"),
+            ("season.register", "What next?", "register"),
+            ("season.reading", "How do I compare the evidence?", "reading"),
+            ("season.attribution", "I don't understand what this decision is asking me", "attribution"),
+            ("season.complete", "What next?", "complete")
+        })
+        {
+            var step = new DirectorContext(scene, 6, []);
+            int calls = 0;
+            var picker = new FieldDirector((cards, _, _) =>
+            {
+                calls++;
+                Require(cards.Length is > 0 and <= 8, "Invalid shortlist size.");
+                int index = calls == 1 ? 1 : 0;
+                return Task.FromResult(new FieldSelection(index, index == 0 ? null : cards[0],
+                    index.ToString(), 0, true, index == 0, false, null));
+            });
+            var next = await picker.AskAsync(step, ask, CancellationToken.None).ConfigureAwait(false);
+            var unknown = await picker.AskAsync(step, "Who founded the station?", CancellationToken.None).ConfigureAwait(false);
+            Require(calls == 2 && next.CardId == card && !next.UsedFallback && unknown.CardId == null &&
+                unknown.Selection.Abstained && unknown.Text == FieldDirector.MissingFor(scene), $"Invalid ask routing for {scene}.");
+        }
     }
 
     private static async Task VerifyRoutesAsync(RadioRunner runner, RadioState baseline)
