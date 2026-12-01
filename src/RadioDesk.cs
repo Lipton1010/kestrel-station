@@ -334,14 +334,14 @@ public class RadioDesk : Form
         drawer.BackColor = panel;
         drawer.BorderStyle = BorderStyle.FixedSingle;
         drawer.Visible = false;
-        drawer.AccessibleName = "Audio and transmission log";
+        drawer.AccessibleName = "Station log drawer";
         scene.Controls.Add(drawer);
         drawer.BringToFront();
         var closeLog = new Button();
         ConfigureButton(closeLog, "Close station log");
         Add(log, Heading("STATION LOG"));
         Add(log, closeLog);
-        var logText = new Label();
+        var logText = new Label { UseMnemonic = false };
         ConfigureLabel(logText, ink);
         Wrap(log, logText);
         void ToggleLog()
