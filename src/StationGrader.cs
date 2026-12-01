@@ -23,6 +23,21 @@ internal sealed record GradeOutcome(GradeOutcomeKind Kind, string PlainEnglishNu
 
 internal static class StationGrader
 {
+    internal const string CheckerCoaching = "Nothing counted against you — your streak is unchanged.";
+    internal static (string Verdict, string Coaching) DisplayFailure(GradeOutcome grade)
+    {
+        if (grade.Kind == GradeOutcomeKind.CheckerFailure) return (Incomplete, CheckerCoaching);
+        if (grade.Kind == GradeOutcomeKind.PythonError)
+        {
+            var header = (grade.LearnerLine is int n ? $"Line {n} · " : "") + grade.ErrorType + ": " + grade.ErrorMessage.TrimEnd('.');
+            string coaching = grade.PlainEnglishNudge;
+            if (coaching.StartsWith(header, StringComparison.Ordinal)) coaching = coaching[header.Length..].TrimStart('.', ' ');
+            return (header, coaching);
+        }
+        int start = grade.PlainEnglishNudge.LastIndexOf("Read ", StringComparison.Ordinal);
+        return ($"✗ Check: {grade.Readings.Count(r => r.Passed)} of {grade.Readings.Count} states matched",
+            start < 0 ? grade.PlainEnglishNudge : grade.PlainEnglishNudge[start..]);
+    }
     internal static bool InjectFailureForTest { get; set; }
     internal const string Incomplete = "The check did not complete — your draft is preserved. Try running again.";
     internal static string CaseHint(string name) => $"Python is case-sensitive. The built-in Boolean values are True and False. Lowercase '{name}' is read as a variable name, and no variable by that name exists here.";
@@ -123,7 +138,7 @@ original_print(marker + json.dumps(receipt), file=sys.stderr)
             bool technique = contract.Kind is not (TaskContractKind.RequiresTechnique or TaskContractKind.RequiresTechniqueAndType) || receipt.Technique;
             bool type = contract.Kind is not (TaskContractKind.RequiresType or TaskContractKind.RequiresTechniqueAndType) || !contract.RequireBoolType || receipt.Bool;
             readings.Add(new(test.Label, test.Expected, actual, matches && technique && type));
-            if (!matches) problem += $"Under {test.Label}, expected {test.Expected}; received {actual}. ";
+            if (!matches) problem += $"Under {test.Label}, expected {test.Expected}; received {(actual.Length == 0 ? "nothing (no output)" : actual)}. ";
             else if ((!type || !technique) && requirement.Length == 0)
                 requirement = "The output text matched. " + (!type ? "Print the Boolean value itself. " : "") +
                     (!technique ? contract.StatedRequirement + " " : "");

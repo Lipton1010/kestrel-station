@@ -262,6 +262,9 @@ public sealed partial class RadioState
                 {
                     if (data.Stage == 3 && data.RadioTool.Length == 0)
                         data.RadioTool = data.LastWorking;
+                    foreach (var ids in new[] { data.CompletedExercises, data.AttemptedWithMistakeOrHelp })
+                        if (ids.RemoveAll(id => id == "relay.drum") > 0 && !ids.Contains("relay.latch")) ids.Add("relay.latch");
+                    data.RelayDrafts.Remove("relay.drum");
                     var state = new RadioState(path, data) { HasSave = true };
                     var known = state.SeasonKnown;
                     state.SeasonEvidence = SeasonStory.UpgradeEvidence(state.SeasonEvidence, known);

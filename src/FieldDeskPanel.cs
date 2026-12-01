@@ -47,7 +47,7 @@ internal sealed class FieldDeskPanel : TableLayoutPanel
             ForeColor = Color.FromArgb(204, 176, 111), Margin = new Padding(0, 5, 8, 0) };
         header.Controls.Add(heading);
         mode = Button("Auto", () => { toggleQuiet(); InvalidateTurn(); Sync(); });
-        mode.AccessibleDescription = "Switch between guided and quiet modes.";
+        mode.AccessibleDescription = "Switch between auto and quiet tutor modes.";
         cancel = Button("Cancel", InvalidateTurn);
         cancel.AccessibleName = "Cancel tutor request";
         cancel.Visible = false;

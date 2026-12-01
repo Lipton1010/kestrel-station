@@ -127,7 +127,7 @@ internal static class Acceptance
         state.RecordExerciseFailure("relay.not-test", GradeOutcomeKind.PythonError);
         state.RecordExercisePass("relay.not-test", true);
         Require(state.CurrentStreak == 1 && state.BestStreak == 6 && state.FirstTryStreak == 0 && !state.RelayMonitorUnlocked, "Mastery and streak conflated");
-        foreach (var (contract, unlock) in new[] { (RelayDesk.Copper, "independent"), (RelayDesk.Drum, "corrective") })
+        foreach (var (contract, unlock) in new[] { (RelayDesk.Copper, "independent"), (RelayDesk.Latch, "corrective") })
         {
             var attempt = await StationGrader.CheckAsync(runner, contract, $"print(not {contract.RequireVariableName})");
             var fresh = RadioState.Load();
@@ -147,8 +147,14 @@ internal static class Acceptance
             saved.RelayDrafts["relay.not-test"] = "print(false)";
             saved.DifficultyMode = "Medium";
             saved.RecordExercisePass(RelayDesk.Choice, true);
+            saved.CompletedExercises.Add("relay.drum");
+            saved.AttemptedWithMistakeOrHelp.AddRange(["relay.drum", "relay.latch"]);
+            saved.RelayDrafts["relay.drum"] = "print(not drum_sealed)";
             saved.Save();
             var loaded = RadioState.Load();
+            loaded.RecordExercisePass(RelayDesk.Latch.ExerciseId, true);
+            Require(loaded.CompletedExercises.Count(id => id == "relay.latch") == 1 && !loaded.CompletedExercises.Contains("relay.drum")
+                && loaded.AttemptedWithMistakeOrHelp.SequenceEqual(["relay.latch"]) && !loaded.RelayDrafts.ContainsKey("relay.drum"), "Legacy latch migration");
             Require(loaded.DifficultyMode == "Medium" && loaded.RelayDrafts["relay.not-test"] == "print(false)" && loaded.CurrentStreak == 1, "Relay reload");
         }
         finally { Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", previous); }
@@ -176,7 +182,15 @@ internal static class Acceptance
                         var status = controls.OfType<Label>().Single(c => c.AccessibleName == "Receiver status");
                         status.Text = RadioDesk.ExplainPythonError("NameError: name 'false' is not defined");
                         radio.Show();
-                        radio.PerformLayout();
+                        foreach (var size in new[] { new Size(1280, 720), new Size(3840, 2160) })
+                        {
+                            var surface = radio.Controls[0];
+                            surface.Dock = DockStyle.None;
+                            surface.Size = size;
+                            status.Text = RadioDesk.ExplainPythonError("NameError: name 'false' is not defined");
+                            radio.PerformLayout();
+                            Require(status.Height >= status.GetPreferredSize(new Size(status.Width, 0)).Height, $"Receiver status clipped at {size}");
+                        }
                         Require(!controls.Single(c => c.Text == "Relay lab").Visible && status.Height >= status.GetPreferredSize(new Size(status.Width, 0)).Height, "Windowed radio clipped the receiver status or exposed the lab");
                         radio.Close();
                     }
@@ -216,6 +230,10 @@ internal static class Acceptance
                             Require(!Find("Continue").Enabled, "Wrong choice advanced");
                             Click("Only the string \"False\"");
                             Require(state.RelayChoiceAnswered && state.CurrentStreak == 1 && Find("Continue").Enabled, "Deliberate choice did not score");
+                            var correct = Find("✓ Only the string \"False\"");
+                            Require(correct.Enabled && correct.AccessibleDescription == "Correct choice" && Find("Continue").Focused, "Correct choice or keyboard focus lost");
+                            correct.PerformClick();
+                            Require(state.CurrentStreak == 1, "Correct choice scored twice");
                             Click("Continue");
                             Click("Difficulty: Guided");
                             Require(Editor().Text.ReplaceLineEndings("\n") == RelayDesk.Starter(RelayDesk.Relay, "Medium"), "Medium starter");
@@ -242,7 +260,7 @@ internal static class Acceptance
                                 Click("False");
                                 Require(Children(desk).Any(c => c.Text.Contains("does not assign a new value")), "Missing breaker explanation");
                                 Click("Continue to fresh check");
-                                await Run("print(not drum_sealed)");
+                                await Run("print(not latch_sealed)");
                             }
                             else await Run("print(not line_locked)");
                             Click("Continue");
