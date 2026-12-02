@@ -82,8 +82,15 @@ public sealed class FieldNotebook : Form
     internal static string[] UnlockedSkillTitles(RadioState? state) =>
         SkillPages.Where(p => SkillUnlocked(state, p.Skill)).Select(p => p.Skill).ToArray();
 
-    // A code example always travels with the prose paragraph that explains it, so the tutor never quotes bare code.
-    private static IEnumerable<string> SplitPassages(string title, string text)
+    // Chapter 01 lessons keep their r13-verified chunking (code blocks are their own passages).
+    private static IEnumerable<string> SplitPassages(string title, string text) =>
+        text.Split("```")
+            .SelectMany((section, i) => i % 2 == 1 ? new[] { section.Trim('\n') } :
+                section.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(p => p.Length > 0).Select(p => title + "\n" + p);
+
+    // Case 02-04 skill pages: a code example travels with the paragraph that explains it, so the tutor never quotes bare code.
+    private static IEnumerable<string> SplitSkillPassages(string title, string text)
     {
         var passages = new List<string>();
         foreach (var (section, i) in text.Split("```").Select((s, i) => (s, i)))
@@ -192,7 +199,7 @@ public sealed class FieldNotebook : Form
         if (progress != null)
         {
             foreach (var page in SkillPages.Where(p => SkillUnlocked(progress, p.Skill)))
-                learning.AddRange(SplitPassages(page.Skill, page.Text));
+                learning.AddRange(SplitSkillPassages(page.Skill, page.Text));
         }
         return learning.ToArray();
     }
@@ -201,11 +208,11 @@ public sealed class FieldNotebook : Form
     {
         var allowed = unlockedSkills.ToHashSet(StringComparer.Ordinal);
         return SkillPages.Where(p => allowed.Contains(p.Skill))
-            .SelectMany(p => SplitPassages(p.Skill, p.Text)).ToArray();
+            .SelectMany(p => SplitSkillPassages(p.Skill, p.Text)).ToArray();
     }
 
     internal static string[] AllSkillPassages() =>
-        SkillPages.SelectMany(p => SplitPassages(p.Skill, p.Text)).ToArray();
+        SkillPages.SelectMany(p => SplitSkillPassages(p.Skill, p.Text)).ToArray();
 
     private void RefreshNavigation()
     {
