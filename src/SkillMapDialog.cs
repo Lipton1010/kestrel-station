@@ -51,19 +51,25 @@ internal sealed class SkillMapDialog : Form
         };
         ForeColor = Color.WhiteSmoke;
         BackColor = Color.FromArgb(24, 36, 37);
-        FieldTheme.UseDarkTitleBar(this);
+        FieldTheme.UseDarkTitleBar(this, refreshOnActivation: true);
         var list = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(16) };
         Controls.Add(list);
         list.Controls.Add(RelayDesk.Caption($"Current streak: {state.CurrentStreak}   ·   Best: {state.BestStreak}   ·   First-try streak: {state.FirstTryStreak}"));
         list.Controls.Add(RelayDesk.Caption(Legend));
+        var skills = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2 };
+        list.Controls.Add(skills);
         foreach (string row in Rows(state))
         {
             var parts = row.Split(" · ");
-            var line = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            var name = RelayDesk.Caption(parts[0]);
+            name.Margin = new Padding(3);
             var chip = RelayDesk.Caption(parts[1]);
+            chip.Dock = DockStyle.None;
+            chip.Anchor = AnchorStyles.Left;
+            chip.Margin = name.Margin;
             chip.BackColor = parts[1] is "Mastered" or "Earned" ? Color.DarkSlateGray : Color.FromArgb(54, 63, 62);
-            line.Controls.AddRange([RelayDesk.Caption(parts[0]), chip]);
-            list.Controls.Add(line);
+            skills.Controls.Add(name);
+            skills.Controls.Add(chip);
         }
         var launch = RelayDesk.Button("Open Relay Diagnostics", () => DialogResult = DialogResult.Yes);
         for (Form? parent = source; parent != null; parent = parent.Owner) fromRelay |= parent is RelayDesk;
