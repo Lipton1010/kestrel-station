@@ -188,12 +188,24 @@ internal static class SeasonArt
 {
     private static readonly Dictionary<string, Image> frames = new();
 
-    public static Image Frame(int step, bool hasDispatchTape, string finaleFrame)
+    internal static string SelectFrame(string caseId, bool tape, string finale, bool hasItem, bool complete, Func<string, bool> exists)
     {
-        string name = step < SeasonExercise.Loop ? (hasDispatchTape ? "records-tape.png" : "archive.png")
-            : step < SeasonExercise.Practice ? "shutdown.png" : finaleFrame;
-        if (name == "finale-nomug.png" && !File.Exists(Path.Combine(AppContext.BaseDirectory, "art", name)))
-            name = "finale.png";
+        if (caseId == CaseIds.Case02)
+            return hasItem && exists("records-audit.png") ? "records-audit.png" : tape ? "records-tape.png" : "archive.png";
+        if (caseId == CaseIds.Case03)
+            return hasItem && exists("shutdown-correlator.png") ? "shutdown-correlator.png" : "shutdown.png";
+        if (complete && exists("finale-complete.png")) return "finale-complete.png";
+        if (hasItem && exists("ridge-dossier.png")) return "ridge-dossier.png";
+        if (exists("ridge-relay.png")) return "ridge-relay.png";
+        return exists(finale) ? finale : "finale.png";
+    }
+
+    internal static Image Frame(RadioState state, string caseId)
+    {
+        string name = SelectFrame(caseId, state.Route == "operator" && state.RouteFirstChoice,
+            caseId == CaseIds.Case04 ? SeasonStory.FinaleFrame(state) : "",
+            CaseProgress.HasItem(state, CaseIds.ItemFor(CaseIds.ExtraFor(caseId))),
+            state.DossierFiling == RadioState.CompleteFiling, file => File.Exists(Path.Combine(AppContext.BaseDirectory, "art", file)));
         if (!frames.TryGetValue(name, out var image))
         {
             using var source = Image.FromFile(Path.Combine(AppContext.BaseDirectory, "art", name));

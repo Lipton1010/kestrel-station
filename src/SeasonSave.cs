@@ -35,6 +35,7 @@ public sealed partial class RadioState
     public string SeasonReading { get => _data.SeasonReading; set => _data.SeasonReading = value; }
     internal List<string> ExtraCreditItems => _data.ExtraCreditItems;
     internal List<string> CaseLabsGrandfathered => _data.CaseLabsGrandfathered;
+    internal List<string> CaseLabFailedRuns => _data.CaseLabFailedRuns;
     internal Dictionary<string, string> CaseLabDrafts => _data.CaseLabDrafts;
     internal string DossierFiling { get => _data.DossierFiling; set => _data.DossierFiling = value; }
 
@@ -51,6 +52,31 @@ public sealed partial class RadioState
         Grandfather(CaseIds.Case04, SeasonStep > SeasonExercise.Practice || SeasonFinaleChecks > 0);
         _data.CaseLabMigration = 1;
     }
+    internal const string CompleteFiling = "complete-record";
+    internal bool DossierOpen => SeasonStep == SeasonExercise.Complete && SeasonPlayedToEnding;
+    internal bool TryFileDossier(string id)
+    {
+        if (!DossierOpen || DossierFiling == CompleteFiling || id == DossierFiling) return false;
+        string ending;
+        if (id == CompleteFiling && CaseProgress.CompleteRecordEarned(this))
+            ending = CaseStory.CompleteRecord(SeasonKnown).Ending;
+        else
+        {
+            if (DossierFiling.Length != 0) return false;
+            var filing = CaseStory.StandardFilings(SeasonKnown).FirstOrDefault(f => f.Id == id);
+            if (filing.Id == null) return false;
+            ending = filing.Ending;
+        }
+        DossierFiling = id;
+        if (!SeasonEvidence.Contains(ending, StringComparison.Ordinal))
+            SeasonEvidence = string.Join("\n\n", new[] { SeasonEvidence, ending }.Where(s => s.Length != 0));
+        return true;
+    }
+
+    internal IEnumerable<string> ItemEvidence => Cases.Select(CaseIds.ExtraFor)
+        .Where(extra => CaseProgress.ExtraUnlocked(this, extra)).Select(CaseIds.ItemFor)
+        .Where(id => CaseProgress.HasItem(this, id)).Select(id => CaseStory.Item(id).Evidence);
+
     public bool SeasonCaseClosed => SeasonStep == 2 && SeasonAttribution.Length != 0;
     internal SeasonStory.Known SeasonKnown => SeasonStory.Known.Of(this);
 
@@ -109,7 +135,7 @@ public sealed partial class RadioState
             SeasonStory.Closing(Route, RouteFirstChoice, SeasonAttribution == "iris", SeasonKnown)
             : SeasonStep >= 6 ? SeasonStory.Playback : "",
         SeasonEnding
-    }.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+    }.Where(s => !string.IsNullOrWhiteSpace(s)).Concat(ItemEvidence).ToArray();
 
     private sealed partial class SaveData
     {
@@ -139,6 +165,7 @@ public sealed partial class RadioState
         // Cases 02–04 rebuild (all default safely for legacy saves; SaveVersion unchanged).
         public List<string> ExtraCreditItems { get; set; } = [];
         public List<string> CaseLabsGrandfathered { get; set; } = [];
+        public List<string> CaseLabFailedRuns { get; set; } = [];
         public Dictionary<string, string> CaseLabDrafts { get; set; } = [];
         public int CaseLabMigration { get; set; }
         public string DossierFiling { get; set; } = "";

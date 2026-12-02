@@ -373,6 +373,15 @@ internal sealed class SeasonDesk : Form
     private readonly FlowLayoutPanel actions = new(), navigation = new(), exports = new(), choices = new(), finaleActions = new(), clueInputs = new();
     private readonly Panel desk = new() { BackColor = Color.FromArgb(20, 31, 33) };
     private readonly Label sceneLine = new(), codeLine = new(), resultLine = new(), evidenceLine = new();
+    private readonly DeskButton openLab = new(), extraCredit = new();
+    private readonly DeskTextBox traceback = new();
+    private readonly FlowLayoutPanel traceActions = new();
+    private readonly DeskButton traceToggle = new();
+    private readonly FlowLayoutPanel labActions = new(), filings = new();
+    private string CurrentCase => CaseIds.CaseOf(radio.SeasonStep);
+    internal static bool GateClosed(RadioState state) =>
+        state.SeasonStep == CaseIds.StartStep(CaseIds.CaseOf(state.SeasonStep)) && !CaseProgress.LabComplete(state, CaseIds.CaseOf(state.SeasonStep));
+
     private readonly DeskButton editFinished = new();
     private readonly Dictionary<string, string> verdicts = new(StringComparer.OrdinalIgnoreCase);
     private Rectangle windowBounds;
@@ -387,7 +396,7 @@ internal sealed class SeasonDesk : Form
 
     internal event Action? CaseChanged;
 
-    public SeasonDesk(RadioState radio, Action<SeasonDesk> openNotebook, Action? discovery = null)
+    public SeasonDesk(RadioState radio, Action<SeasonDesk> openNotebook, Action? discovery = null, Action<Form, string>? launchLab = null, Action<Form>? openMap = null)
     {
         this.radio = radio;
         this.discovery = discovery;
@@ -424,7 +433,7 @@ internal sealed class SeasonDesk : Form
         desk.Controls.AddRange([storyPane, workPane, tutor]);
         tutor.Dock = DockStyle.None;
         storyPane.Controls.AddRange([briefLine, account, instruction, exhibit, strip, liveChecks, testsLine, exports, evidenceLine]);
-        workPane.Controls.AddRange([editor, prediction, output, codeLine, resultLine, clueInputs, actions, shutdownActions, reading, choices, status, playRow, finaleActions]);
+        workPane.Controls.AddRange([labActions, filings, editor, prediction, output, codeLine, resultLine, clueInputs, actions, shutdownActions, reading, choices, status, traceActions, traceback, playRow, finaleActions]);
         FieldTheme.UseDarkScrollBar(storyPane);
         FieldTheme.UseDarkScrollBar(workPane);
         tutor.ResponseChanged += ArrangeDesk;
@@ -444,6 +453,8 @@ internal sealed class SeasonDesk : Form
             flow.WrapContents = true;
             flow.BackColor = Color.Transparent;
         }
+        foreach (var label in new[] { title, sceneLine, instruction, inputLabel, playPrompt, codeLine, resultLine, evidenceLine, briefLine, testsLine })
+            label.UseMnemonic = false;
         title.AutoSize = sceneLine.AutoSize = true;
         title.BackColor = sceneLine.BackColor = Color.Transparent;
         title.ForeColor = Color.FromArgb(247, 237, 211);
@@ -488,6 +499,15 @@ internal sealed class SeasonDesk : Form
             InvalidateFinaleTest();
         };
         ConfigureText(output, "Python output and checks", readOnly: true);
+        ConfigureText(traceback, "Python traceback", readOnly: true);
+        traceback.Visible = traceActions.Visible = false;
+        AddButton(traceActions, traceToggle, "Show Python traceback", () =>
+        {
+            traceback.Visible = !traceback.Visible;
+            traceToggle.Text = traceback.Visible ? "Hide Python traceback" : "Show Python traceback";
+            ArrangeDesk();
+            workPane.ScrollControlIntoView(traceback.Visible ? traceback : traceActions);
+        });
         ConfigureText(status, "Season run status", readOnly: true, mono: false);
         status.BorderStyle = BorderStyle.None;
         status.BackColor = BackColor;
@@ -569,6 +589,22 @@ internal sealed class SeasonDesk : Form
         AddButton(choices, proceed, "Open case 03", () => Next(LoopReady ? SeasonExercise.Function : SeasonExercise.Loop));
         var notebookButton = new DeskNavigationButton();
         AddButton(navigation, notebookButton, "Field notebook", () => openNotebook(this));
+        void SideTrip(Action visit)
+        {
+            if (running) return;
+            bool gated = GateClosed(radio);
+            visit();
+            if (gated != GateClosed(radio)) ShowStep(loadDraft: false);
+            else
+            {
+                RefreshCaseItems();
+                ArrangeDesk();
+            }
+            CaseChanged?.Invoke();
+        }
+        AddButton(labActions, openLab, "", () => SideTrip(() => launchLab?.Invoke(this, CurrentCase)));
+        AddButton(navigation, extraCredit, "Extra credit", () => SideTrip(() => launchLab?.Invoke(this, CaseIds.ExtraFor(CurrentCase))));
+        AddButton(navigation, new DeskNavigationButton(), "Skill map", () => SideTrip(() => openMap?.Invoke(this)));
         navigationHint = FieldTheme.CreateNavigationHint(art, navigation);
         FieldTheme.DescribeControl(navigationHint, notebookButton, "Safe to open any time. Review your notes and return to this desk.");
         AddButton(navigation, windowToggle, "Windowed", ToggleWindow);
@@ -745,8 +781,7 @@ internal sealed class SeasonDesk : Form
             < SeasonExercise.Practice => "The shutdown",
             _ => "Someone else's desk"
         };
-        art.Image = SeasonArt.Frame(step, radio.Route == "operator" && radio.RouteFirstChoice,
-            step >= SeasonExercise.Practice ? SeasonStory.FinaleFrame(radio) : "");
+
         string registerId = SeasonStory.RegisterId(radio.Route, radio.RouteFirstChoice);
         art.RegisterCard = step == SeasonExercise.Register && registerId != "D8" ? registerId : "";
         bool fareBoarded = verdicts.TryGetValue(SeasonExercise.Records[0], out var fareVerdict) &&
@@ -792,6 +827,15 @@ internal sealed class SeasonDesk : Form
             SeasonExercise.Finale => "Write your title, opening, clue findings, decision, and two endings. Set Test clue 1 and Test clue 2 to answers your first prompt accepts. The desk tries each with decisions 1 and 2.",
             _ => "Both endings and changed input are verified. Play your mystery here or save it as a standalone Python file."
         };
+        bool gated = GateClosed(radio);
+        if (gated)
+        {
+            account.Text = CaseStory.LabIntro(CurrentCase).ReplaceLineEndings(Environment.NewLine);
+            instruction.Text = "Complete the case lab to open this investigation.";
+            exhibit.Clear();
+        }
+        labActions.Visible = gated;
+        openLab.Text = "Open Case " + CurrentCase[^2..] + " Lab";
         bool choosing = step is SeasonExercise.Attribution or SeasonExercise.Disposition || LoopReady;
         if (loadDraft)
         {
@@ -842,12 +886,12 @@ internal sealed class SeasonDesk : Form
             Describe(second, "Ask Ada to certify", "A certified count for the public file. No name.");
         }
         first.Enabled = second.Enabled = !disposition || ReadyToDecide;
-        bool editing = !choosing && (step != SeasonExercise.Complete || showFinished) && !playing;
+        bool editing = !gated && !choosing && (step != SeasonExercise.Complete || showFinished) && !playing;
         clueInputs.Visible = editing && step >= SeasonExercise.Finale;
         clueInputs.Enabled = !running;
         run.Visible = editing;
         run.Text = step >= SeasonExercise.Finale ? "Test both endings" : step == SeasonExercise.Checker ? "Run all records" : "Run";
-        run.Enabled = !running;
+        run.Enabled = !running && !gated;
         sample.Visible = step is SeasonExercise.Checker or SeasonExercise.Practice;
         sample.Enabled = !running;
         stop.Enabled = running;
@@ -879,7 +923,72 @@ internal sealed class SeasonDesk : Form
         RefreshChecks();
         tutor.Sync();
         RefreshStrip();
+        if (gated) { strip.Visible = false; liveChecks.Clear(); }
+        RefreshCaseItems();
         ArrangeDesk();
+    }
+
+    private void RefreshCaseItems()
+    {
+        art.Image = SeasonArt.Frame(radio, CurrentCase);
+        string extra = CaseIds.ExtraFor(CurrentCase);
+        extraCredit.Visible = CaseProgress.ExtraUnlocked(radio, extra);
+        extraCredit.Text = CaseProgress.HasItem(radio, CaseIds.ItemFor(extra)) ? "Extra credit · Earned" : "Extra credit";
+        extraCredit.Enabled = !running;
+        if (CurrentCase == CaseIds.Case04 && !GateClosed(radio))
+        {
+            var evidence = radio.ItemEvidence.ToList();
+            if (radio.RelayMonitorUnlocked) evidence.Insert(0, RadioState.RelayClue);
+            if (radio.SeasonStep == SeasonExercise.Practice)
+                evidence.Insert(0, SeasonStory.PracticeInstruction(radio.Route, radio.RouteFirstChoice));
+            exhibit.Text = string.Join("\n\n", evidence).ReplaceLineEndings(Environment.NewLine);
+        }
+        while (filings.Controls.Count > 0) filings.Controls[0].Dispose();
+        filings.Visible = radio.DossierOpen && !playing && !showFinished;
+        Button? primaryFiling = null;
+        if (radio.DossierOpen && !playing && !showFinished)
+        {
+            var standard = CaseStory.StandardFilings(radio.SeasonKnown);
+            var complete = CaseStory.CompleteRecord(radio.SeasonKnown);
+            bool earned = CaseProgress.CompleteRecordEarned(radio);
+            Button Filing(string id, string text, bool enabled)
+            {
+                var button = new DeskButton { Enabled = enabled };
+                AddButton(filings, button, text, () =>
+                {
+                    if (!radio.TryFileDossier(id)) return;
+                    Save();
+                    RefreshCaseItems();
+                    ArrangeDesk();
+                });
+                return button;
+            }
+            if (radio.DossierFiling.Length == 0)
+            {
+                foreach (var f in standard)
+                {
+                    var option = Filing(f.Id, f.Label, true);
+                    primaryFiling ??= option;
+                }
+            }
+            else
+            {
+                string? ending = radio.DossierFiling == RadioState.CompleteFiling ? complete.Ending :
+                    standard.FirstOrDefault(f => f.Id == radio.DossierFiling).Ending;
+                if (ending != null) account.Text = ending.ReplaceLineEndings(Environment.NewLine);
+            }
+            if (radio.DossierFiling != RadioState.CompleteFiling)
+            {
+                var option = Filing(RadioState.CompleteFiling, earned ? complete.Label :
+                    CaseStory.CompleteRecordLocked(CaseProgress.CompleteRecordCount(radio), CaseIds.CompleteRecordItems.Length), earned);
+                if (earned) primaryFiling = option;
+            }
+        }
+        Button? primary = GateClosed(radio) ? openLab : primaryFiling ?? (advance.Visible ? advance : proceed.Visible ? proceed :
+            first.Visible ? first : fileReading.Visible ? fileReading : run.Visible ? run : play.Visible ? play : null);
+        foreach (Button b in new Button[] { openLab, advance, proceed, first, second, fileReading, run, play, export })
+            CaseLab.Primary(b, b == primary);
+        if (primaryFiling != null) CaseLab.Primary(primaryFiling, true);
     }
 
     private static void Describe(Button button, string action, string cost)
@@ -1009,6 +1118,9 @@ internal sealed class SeasonDesk : Form
         advance.Visible = false;
         tests = new Dictionary<string, bool>();
         lastFailure = diagnostic = failedSource = failedOutput = "";
+        traceback.Visible = traceActions.Visible = false;
+        traceToggle.Text = "Show Python traceback";
+        traceback.Clear();
         tutor.InvalidateTurn();
         RefreshChecks();
         ArrangeDesk();
@@ -1056,7 +1168,7 @@ internal sealed class SeasonDesk : Form
             }
 
             int step = radio.SeasonStep;
-            bool showEditor = step is not (SeasonExercise.Attribution or SeasonExercise.Disposition) &&
+            bool showEditor = !GateClosed(radio) && step is not (SeasonExercise.Attribution or SeasonExercise.Disposition) &&
                 (step != SeasonExercise.Complete || showFinished) && !playing && !LoopReady;
             codeLine.Visible = editor.Visible = showEditor;
             bool showOutput = output.TextLength > 0 || playing;
@@ -1136,6 +1248,8 @@ internal sealed class SeasonDesk : Form
             storyPane.AutoScrollMinSize = new Size(0, y);
 
             y = U(4);
+            y = Buttons(workPane, labActions, y, workWidth);
+            y = Buttons(workPane, filings, y, workWidth);
             y = Place(workPane, codeLine, y, workWidth, U(20));
             int editorHeight = editor.Font.Height * 8 + U(5);
             if (!compact) editorHeight = Math.Max(editorHeight, workPane.Height - U(step >= SeasonExercise.Finale ? 181 : 147));
@@ -1151,6 +1265,8 @@ internal sealed class SeasonDesk : Form
             y = Place(workPane, resultLine, y, workWidth, U(18));
             y = Place(workPane, output, y, workWidth, Math.Max(U(63), Math.Min(U(210), workPane.Height - y - U(32))));
             y = TextPane(workPane, status, y, workWidth, U(60));
+            y = Buttons(workPane, traceActions, y, workWidth);
+            y = Place(workPane, traceback, y, workWidth, Math.Max(U(96), traceback.Font.Height * 5));
             workPane.AutoScrollMinSize = new Size(0, y);
         }
         finally { arranging = false; }
@@ -1158,7 +1274,7 @@ internal sealed class SeasonDesk : Form
 
     private async Task RunAsync(bool sampleOnly)
     {
-        if (running || !run.Visible) return;
+        if (running || GateClosed(radio) || !run.Visible) return;
         int step = Math.Min(radio.SeasonStep, SeasonExercise.Finale);
         string source = editor.Text;
         string value = input.Text.Trim();
@@ -1166,6 +1282,7 @@ internal sealed class SeasonDesk : Form
         {
             status.Text = "Enter the register number here, then run again.";
             input.Focus();
+            workPane.ScrollControlIntoView(status);
             return;
         }
         string registerId = SeasonStory.RegisterId(radio.Route, radio.RouteFirstChoice);
@@ -1190,11 +1307,17 @@ internal sealed class SeasonDesk : Form
             if (IsDisposed) return;
             tests = result.Tests;
             string prefix = runPrediction.Length == 0 ? "" : $"Your prediction: {runPrediction}\nActual output:\n";
-            output.Text = (prefix + (result.Output.Length == 0 ? "(no output)" : result.Output.TrimEnd()))
+            string displayOutput = result.Output.TrimEnd();
+            string error = result.Diagnostic.TrimEnd();
+            if (error.Length > 0 && displayOutput.EndsWith(error, StringComparison.Ordinal))
+                displayOutput = displayOutput[..^error.Length].TrimEnd();
+            output.Text = (prefix + (displayOutput.Length == 0 ? "(no output)" : displayOutput))
                 .ReplaceLineEndings(Environment.NewLine);
             output.Select(0, 0);
             foreach (var (record, verdict) in result.RecordVerdicts) verdicts[record] = verdict;
             diagnostic = result.Diagnostic;
+            traceback.Text = diagnostic.ReplaceLineEndings(Environment.NewLine);
+            traceActions.Visible = diagnostic.Length != 0;
             if (!result.Passed && !cancelled)
             {
                 lastFailure = result.Feedback;
@@ -1223,7 +1346,8 @@ internal sealed class SeasonDesk : Form
                 else if (radio.SeasonStep == SeasonExercise.Complete && !showFinished) play.Focus();
                 else if (LoopReady) proceed.Focus();
                 else if (advance.Visible) advance.Focus();
-                if (output.Visible && workPane.VerticalScroll.Visible) workPane.ScrollControlIntoView(output);
+                if (status.Visible && !cancelled && advanceExercise == null) workPane.ScrollControlIntoView(status);
+                else if (output.Visible && workPane.VerticalScroll.Visible) workPane.ScrollControlIntoView(output);
                 if (!cancelled && !closeAfterRun) _ = tutor.CoachAsync(1, unsolicited: true);
             }
         }
@@ -1451,7 +1575,8 @@ internal sealed class SeasonDesk : Form
 
     private void FocusStart()
     {
-        if (editor.Visible)
+        if (labActions.Visible) openLab.Focus();
+        else if (editor.Visible)
         {
             editor.Focus();
             editor.Select(0, 0);

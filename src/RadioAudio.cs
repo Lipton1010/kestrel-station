@@ -16,6 +16,7 @@ public sealed class RadioAudio : IDisposable
     private bool musicMuted = true;
     private Wave? room;
     private Wave? music;
+    private string musicFile = "music.wav";
     private Wave? transmit;
     private Wave? reply;
     private Wave? discovery;
@@ -56,9 +57,35 @@ public sealed class RadioAudio : IDisposable
             music?.Stop();
         else
         {
-            music ??= Wave.Open(Path.Combine(directory, "music.wav"), loop: true);
+            music ??= Wave.Open(Path.Combine(directory, musicFile), loop: true);
             music?.Play();
         }
+    });
+
+    internal static string SelectMusic(string? caseId, Func<string, bool> exists)
+    {
+        string file = caseId switch
+        {
+            CaseIds.Case02 or CaseIds.Extra02 => "music-records.wav",
+            CaseIds.Case03 or CaseIds.Extra03 => "music-shutdown.wav",
+            CaseIds.Case04 or CaseIds.Extra04 => "music-finale.wav",
+            _ => "music.wav"
+        };
+        return exists(file) ? file : "music.wav";
+    }
+
+    internal void SetCase(string? caseId) => Queue(() =>
+    {
+        string file = SelectMusic(caseId, name => File.Exists(Path.Combine(directory, name)));
+        if (file == musicFile) return;
+        var next = musicMuted ? null : Wave.Open(Path.Combine(directory, file), loop: true);
+        if (!musicMuted && next == null) return;
+        var previous = music;
+        previous?.Stop();
+        next?.Play();
+        music = next;
+        musicFile = file;
+        previous?.Dispose();
     });
 
     public void Transmit() => Queue(() => Play(ref transmit, "transmit.wav"));

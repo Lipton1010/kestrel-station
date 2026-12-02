@@ -107,9 +107,41 @@ public sealed partial class RadioState
         if (_data.RelayUnlockSource == "") _data.RelayUnlockSource = source;
     }
 
-    internal string StationLog => string.Join("\r\n\r\n", "SITES & INSTRUMENTS INSPECTED\r\n" + string.Join("\r\n", InspectedEvidence),
-        "TOOLS ONLINE\r\nRadio Transceiver: Online\r\nAuxiliary Relay Monitor: " + (RelayMonitorUnlocked ? "Online" : Stage == 0 ? "Offline" : "Offline — run Relay Diagnostics to bring it online"),
-        "CLUES RECOVERED\r\n" + string.Join("\r\n", OpeningEvidence), "OPEN LEADS\r\n" + (Stage == 0 ? "Inspect the desk and send a hail to establish contact." : Stage < 3 ? "Establish the station's current log date." : DateGapPending ? "Compare the brass plate and the log date." : RoutePrompt));
+    internal static readonly string[] Cases = [CaseIds.Case02, CaseIds.Case03, CaseIds.Case04];
+
+    internal const string OfflineSlot = "○ Offline · Equipment slot";
+    internal (string Title, string Body)[] StationSections()
+    {
+        var tools = new List<string> { "Radio Transceiver: ✓ Online", "Auxiliary Relay Monitor: " +
+            (RelayMonitorUnlocked ? "✓ Online" : Stage == 0 ? "○ Offline" : "○ Offline — run Relay Diagnostics to bring it online") };
+        var clues = OpeningEvidence.Except(ItemEvidence).ToList();
+        foreach (string caseId in Cases)
+        {
+            string extra = CaseIds.ExtraFor(caseId);
+            string id = CaseIds.ItemFor(extra);
+            var item = CaseStory.Item(id);
+            bool available = CaseProgress.ExtraUnlocked(this, extra);
+            if (available && CaseProgress.HasItem(this, id))
+            {
+                tools.Add(item.Name + ": ✓ Online");
+                clues.Add(item.LogLine);
+            }
+            else if (available) tools.Add("○ Offline — " + item.OfflineNudge);
+            else tools.Add(OfflineSlot);
+            if (CaseProgress.LabReached(this, caseId))
+                clues.AddRange(CaseIds.CoreBeats(caseId).Concat(available ? CaseIds.CoreBeats(extra) : [])
+                    .Where(CompletedExercises.Contains).Select(CaseStory.BeatPayoff));
+        }
+        if (SeasonEvidence.Length > 0) clues.Add(SeasonEvidence);
+        return [
+            ("SITES & INSTRUMENTS INSPECTED", string.Join("\r\n", InspectedEvidence)),
+            ("TOOLS & ITEMS ONLINE", string.Join("\r\n", tools)),
+            ("CLUES RECOVERED", string.Join("\r\n", clues.Distinct())),
+            ("OPEN LEADS", RouteStep == 3 ? SeasonResume.Question : Stage == 0 ? "Inspect the desk and send a hail to establish contact."
+                : Stage < 3 ? "Establish the station's current log date." : DateGapPending ? "Compare the brass plate and the log date." : RoutePrompt)
+        ];
+    }
+    internal string StationLog => string.Join("\r\n\r\n", StationSections().Select(s => s.Title + "\r\n" + s.Body));
 
     public string Draft
     {
@@ -214,7 +246,7 @@ public sealed partial class RadioState
         Stage >= 1 ? "The station replied: " + ContactReply : "",
         Stage >= 3 ? "The station replied: " + DateReply : "",
         RelayMonitorUnlocked ? RelayClue : "", RouteEvidence, RouteEnding
-    }.Where(text => text.Length > 0)];
+    }.Where(text => text.Length > 0), .. ItemEvidence];
 
     internal bool CheckDateGap(string answer)
     {

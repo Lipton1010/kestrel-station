@@ -2,6 +2,30 @@ namespace Kestrel;
 
 internal sealed class SkillMapDialog : Form
 {
+    private static readonly string[][] SkillBeats = [
+        ["c2.tally", "c2.compare", "c2.report"], ["c2.gate", "c2.sort"], ["c2.poll"],
+        ["c3.slips", "c3.filter"], ["c3.match", "c3.scope"], ["c3.tally", "c3.sets"], ["c3.parse"],
+        ["c4.salvage", "c4.keys", "c4.catch"], ["c4.packet", "c4.request"], ["c4.record", "c4.dossier"]
+    ];
+
+    private static IEnumerable<string> CaseRows(RadioState state)
+    {
+        for (int i = 0; i < CaseIds.Skills.Length; i++)
+        {
+            var beats = SkillBeats[i];
+            string caseId = RadioState.Cases.Single(id => CaseIds.CoreBeats(id).Contains(beats[0]));
+            string status = !CaseProgress.LabReached(state, caseId) ? "Upcoming" :
+                CaseProgress.Grandfathered(state, caseId) || beats.All(state.CompletedExercises.Contains) ? "Mastered" : "Available";
+            yield return CaseIds.Skills[i] + " · " + status;
+        }
+        foreach (string id in RadioState.Cases)
+        {
+            string extra = CaseIds.ExtraFor(id);
+            if (CaseProgress.ExtraUnlocked(state, extra))
+                yield return "Case " + id[^2..] + " Extra credit · " + (CaseProgress.HasItem(state, CaseIds.ItemFor(extra)) ? "Earned" : "Available");
+        }
+    }
+
     internal static string[] Rows(RadioState s) =>
     [
         "Print & Strings · " + (s.Stage >= 1 ? "Mastered" : "Available"),
@@ -9,10 +33,12 @@ internal sealed class SkillMapDialog : Form
         "Variables & State · " + (s.RouteStep >= 2 ? "Mastered" : s.Stage >= 3 ? "Available" : "Upcoming"),
         "Booleans, Case Sensitivity & not · " + (s.Stage == 0 ? "Unlocks after first contact" : s.RelayMonitorUnlocked ? "Mastered" : "Available"),
         "Input & Conditionals · " + (s.SeasonStep >= 3 ? "Mastered" : s.RouteStep >= 3 ? "Available" : "Upcoming"),
-        "Lists, Loops & Functions · " + (s.SeasonStep >= 5 ? "Mastered" : s.SeasonStep >= 3 ? "Available" : "Upcoming")
+        "Lists, Loops & Functions · " + (s.SeasonStep >= 5 ? "Mastered" : s.SeasonStep >= 3 ? "Available" : "Upcoming"),
+        .. CaseRows(s)
     ];
     internal const string Legend = "Current = passes in a row · First-try = passed without a failed run or help";
-    internal SkillMapDialog(RadioState state, bool fromRelay = false)
+    internal string SelectedLab { get; private set; } = "";
+    internal SkillMapDialog(RadioState state, bool fromRelay = false, Form? source = null)
     {
         Text = "Skill map";
         StartPosition = FormStartPosition.CenterParent;
@@ -37,19 +63,52 @@ internal sealed class SkillMapDialog : Form
             var parts = row.Split(" · ");
             var line = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
             var chip = RelayDesk.Caption(parts[1]);
-            chip.BackColor = parts[1] == "Mastered" ? Color.DarkSlateGray : Color.FromArgb(54, 63, 62);
+            chip.BackColor = parts[1] is "Mastered" or "Earned" ? Color.DarkSlateGray : Color.FromArgb(54, 63, 62);
             line.Controls.AddRange([RelayDesk.Caption(parts[0]), chip]);
             list.Controls.Add(line);
         }
         var launch = RelayDesk.Button("Open Relay Diagnostics", () => DialogResult = DialogResult.Yes);
+        for (Form? parent = source; parent != null; parent = parent.Owner) fromRelay |= parent is RelayDesk;
         launch.Enabled = state.Stage >= 1 && !fromRelay;
         if (fromRelay) launch.AccessibleDescription = "Already open";
         list.Controls.Add(launch);
+        void AddLab(string id, string label)
+        {
+            var button = RelayDesk.Button(label, () =>
+            {
+                SelectedLab = id;
+                DialogResult = DialogResult.Retry;
+            });
+            list.Controls.Add(button);
+            Shown += (_, _) =>
+            {
+                for (Form? parent = Owner; parent != null; parent = parent.Owner)
+                    if (parent is CaseLab active && active.LabId == id)
+                    { button.Enabled = false; button.AccessibleDescription = "Already open"; }
+            };
+        }
+        string current = CaseIds.CaseOf(state.SeasonStep);
+        if (CaseProgress.LabReached(state, current)) AddLab(current, "Open Case " + current[^2..] + " Lab");
+        foreach (string id in RadioState.Cases.Where(id => id != current && CaseProgress.LabReached(state, id)))
+            AddLab(id, "Practise Case " + id[^2..] + " Lab");
+        foreach (string id in RadioState.Cases)
+            if (CaseProgress.ExtraUnlocked(state, CaseIds.ExtraFor(id)))
+                AddLab(CaseIds.ExtraFor(id), "Case " + id[^2..] + " extra credit");
         var notebook = RelayDesk.Button("Notebook · Boolean reference", () => DialogResult = DialogResult.OK);
         notebook.Enabled = state.Stage >= 1;
         if (!notebook.Enabled) notebook.AccessibleDescription = "Unlocks after first contact";
         var close = RelayDesk.Button("Close", () => DialogResult = DialogResult.Cancel);
         CancelButton = close;
         list.Controls.AddRange([notebook, close]);
+    }
+
+    // Existing RelayDesk callers handle Yes/OK. Dispatch the case selection before returning to them.
+    internal DialogResult ShowDialog(RelayDesk owner)
+    {
+        var result = base.ShowDialog(owner);
+        if (result == DialogResult.Retry)
+            for (Form? form = owner; form != null; form = form.Owner)
+                if (form is RadioDesk desk) { desk.OpenCaseLab(owner, SelectedLab); break; }
+        return result;
     }
 }
