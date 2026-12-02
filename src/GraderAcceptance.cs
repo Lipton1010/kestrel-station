@@ -171,6 +171,17 @@ internal static class GraderAcceptance
             rows[1].EndsWith("CHECK") && table.All(c => c <= 127) &&
             rows[0].Select((c, i) => (c, i)).Where(p => p.c == '|').Select(p => p.i)
                 .SequenceEqual(rows[1].Select((c, i) => (c, i)).Where(p => p.c == '|').Select(p => p.i)), table);
+        // Wide multi-line reports switch to a stacked, still pure-ASCII layout instead of shrinking the table to fit.
+        string longLine = "copper-2: 12V PATCHED drum-1: 5V CLEAN", report = $"{longLine}\nCIRCUITS=2 CORRUPTED=3";
+        var wide = new GraderContract("test.wide", "Wide", "goal", "req", TaskContractKind.OutputOnly,
+            [new("2 valid, 3 corrupted", report), new("0 valid", "CIRCUITS=0 CORRUPTED=2")]);
+        var wideMiss = await Check(runner, wide, $"print({System.Text.Json.JsonSerializer.Serialize(longLine)})", GradeOutcomeKind.RequirementNotMet);
+        string stacked = StationGrader.Readout(wide, wideMiss);
+        Require(stacked.All(c => c <= 127) && stacked.Contains("[CHECK] 2 valid, 3 corrupted") &&
+            stacked.Contains("  expected  " + longLine) && stacked.Contains("            CIRCUITS=2 CORRUPTED=3") &&
+            stacked.Contains("1 expected line(s) missing") && stacked.Contains("  <- differs") &&
+            stacked.Split(Environment.NewLine).All(line => line.Length <= StationGrader.StackedThreshold) &&
+            StationGrader.Readout(wide, null).Contains("  received  --"), stacked);
         Require(StationGrader.Readout(console, empty).Contains("-- (no output)") &&
             StationGrader.Readout(console, null).Contains("Awaiting test"), "Missing readout placeholder");
 

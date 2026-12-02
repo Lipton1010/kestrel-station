@@ -101,8 +101,44 @@ internal static class StationGrader
         int stateWidth = rows.Max(r => r.State.Length);
         int expectedWidth = rows.Max(r => r.Expected.Length);
         int receivedWidth = rows.Max(r => r.Received.Length);
-        return string.Join(Environment.NewLine, rows.Select(r =>
-            $"{r.State.PadRight(stateWidth)} | {r.Expected.PadRight(expectedWidth)} | {r.Received.PadRight(receivedWidth)} | {r.Result}"));
+        var table = rows.Select(r =>
+            $"{r.State.PadRight(stateWidth)} | {r.Expected.PadRight(expectedWidth)} | {r.Received.PadRight(receivedWidth)} | {r.Result}").ToList();
+        if (table.Max(line => line.Length) <= StackedThreshold) return string.Join(Environment.NewLine, table);
+        return StackedReadout(contract, grade);
+    }
+
+    /// <summary>Rows wider than this switch to the stacked layout, so long multi-line reports stay readable instead of being
+    /// shrunk to fit the width.</summary>
+    internal const int StackedThreshold = 72;
+
+    // One block per state: the result first, then expected and received output line by line (pure ASCII, aligned).
+    // Received lines that differ from the expected line at the same position are marked after the text.
+    private static string StackedReadout(GraderContract contract, GradeOutcome? grade)
+    {
+        static string Ascii(string text) => Regex.Replace(text.Replace('·', '-').Replace('—', '-').Replace('–', '-')
+            .Replace('‘', '\'').Replace('’', '\'').Replace('“', '"').Replace('”', '"').Replace("→", "->").Replace("…", "..."),
+            @"[^ -~]", m => $"\\u{(int)m.Value[0]:X4}");
+        static string[] Lines(string text) => Normalize(text) is { Length: > 0 } value ? value.Split('\n').Select(Ascii).ToArray() : [];
+        var output = new List<string>();
+        for (int i = 0; i < contract.Cases.Length; i++)
+        {
+            var test = contract.Cases[i];
+            var row = grade?.Readings.ElementAtOrDefault(i);
+            if (i > 0) output.Add("");
+            output.Add($"[{Result(row)}] {Ascii(test.Label)}");
+            string[] expected = Lines(test.Expected);
+            output.AddRange(expected.Length == 0 ? ["  expected  -- (no output)"] :
+                expected.Select((line, n) => (n == 0 ? "  expected  " : "            ") + line));
+            if (row == null) { output.Add("  received  --"); continue; }
+            string[] received = Lines(row.Actual);
+            if (received.Length == 0) { output.Add("  received  -- (no output)"); continue; }
+            string tag = row.ActualType.Length > 0 ? $"  ({Ascii(row.ActualType)})" : "";
+            output.AddRange(received.Select((line, n) => (n == 0 ? "  received  " : "            ") + line +
+                (n >= expected.Length || expected[n] != line ? "  <- differs" : "") + (n == received.Length - 1 ? tag : "")));
+            if (received.Length < expected.Length)
+                output.Add($"            -- {expected.Length - received.Length} expected line(s) missing");
+        }
+        return string.Join(Environment.NewLine, output);
     }
 
     // Relay's existing instrument has fixed widths, Boolean inputs, and a physical lamp.
