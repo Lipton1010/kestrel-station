@@ -164,7 +164,7 @@ internal static class CaseStory
             "The hut is offline. The tool still has to send a request and read a response: a status, and a body only when the status says the record is there. A missing page, a damaged page and a page that is present cannot share one status. Which hut the tool asks is a setting outside the script, read the way a program reads its environment, not a hut name buried in the source.",
             "Sent an offline request and filed the status that came back. The hut setting was read from outside the script."),
         "c4.dossier" => new(
-            "The pieces have to work as one tool you can take out of the station. Open the packet, build a signal record for each line, catch the damaged ones without hiding a real fault, and print a dossier a stranger could read. There is no starter on this beat. The ridge papers already have their reading. This tool is the copy that can leave the desk.",
+            "The pieces have to work as one tool you can take out of the station. Open the packet, build a record object for each line, catch the damaged ones without hiding a real fault, and print a dossier a stranger could read. There is no starter on this beat. The ridge papers already have their reading. This tool is the copy that can leave the desk.",
             "A standalone tool printed a ridge dossier from the damaged log. It ran without a starter and kept damaged lines visible."),
         "c4.recap" => new(
             "The hut log can be opened without losing a bad line, and the tool that did it can leave the station. What it printed is a working copy, not the last word on these papers. The unchecked records from this route are still on the cart.",

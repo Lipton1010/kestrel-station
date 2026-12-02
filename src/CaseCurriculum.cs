@@ -96,12 +96,12 @@ internal static class CaseCurriculum
                 "Use an f-string to print REGISTER <register>: <boarded> boarded, <unused> unused.",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("D8 · 3 boarded, 1 unused", "REGISTER D8: 3 boarded, 1 unused") { Inject = Map(("register", "'D8'"), ("boarded", "3"), ("unused", "1")) },
-                    new("62 · 1 boarded, 0 unused", "REGISTER 62: 1 boarded, 0 unused") { Inject = Map(("register", "'62'"), ("boarded", "1"), ("unused", "0")) },
-                    new("V4 · 3 boarded, 2 unused", "REGISTER V4: 3 boarded, 2 unused") { Inject = Map(("register", "'V4'"), ("boarded", "3"), ("unused", "2")) }
+                    new("P1 · 3 boarded, 1 unused", "REGISTER P1: 3 boarded, 1 unused") { Inject = Map(("register", "'P1'"), ("boarded", "3"), ("unused", "1")) },
+                    new("P2 · 1 boarded, 0 unused", "REGISTER P2: 1 boarded, 0 unused") { Inject = Map(("register", "'P2'"), ("boarded", "1"), ("unused", "0")) },
+                    new("P3 · 3 boarded, 2 unused", "REGISTER P3: 3 boarded, 2 unused") { Inject = Map(("register", "'P3'"), ("boarded", "3"), ("unused", "2")) }
                 ]) { Techniques = [Technique.FString] },
-            "register = \"D8\"\nboarded = 3\nunused = 1\n# Print using an f-string: REGISTER D8: 3 boarded, 1 unused\n",
-            "register = \"D8\"\nboarded = 3\nunused = 1\n",
+            "register = \"P1\"\nboarded = 3\nunused = 1\n# Print using an f-string: REGISTER P1: 3 boarded, 1 unused\n",
+            "register = \"P1\"\nboarded = 3\nunused = 1\n",
             [], false, SkillInput),
 
         new("c2.poll", BeatKind.Code, "Sentinel tray poll",
@@ -135,11 +135,11 @@ internal static class CaseCurriculum
                 "Use .append(), list indexing, and slicing to print the first slip on line 1 and the last two slips on line 2.",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("3 slips + 99", "58\n['71', '99']") { Inject = Map(("slips", "['58', '62', '71']"), ("extra", "'99'")) },
-                    new("4 slips + 12", "44\n['91', '12']") { Inject = Map(("slips", "['44', '62', '84', '91']"), ("extra", "'12'")) }
+                    new("3 slips + 99", "58\n['71', '99']") { Inject = Map(("slips", "['58', '65', '71']"), ("extra", "'99'")) },
+                    new("4 slips + 12", "44\n['91', '12']") { Inject = Map(("slips", "['44', '65', '84', '91']"), ("extra", "'12'")) }
                 ]) { Techniques = [Technique.Append, Technique.ListIndex, Technique.Slice] },
-            "slips = ['58', '62', '71']\nextra = '99'\n# 1. Append extra to slips.\n# 2. Print the first slip with indexing.\n# 3. Print the last two slips with a slice.\n",
-            "slips = ['58', '62', '71']\nextra = '99'\n",
+            "slips = ['58', '65', '71']\nextra = '99'\n# 1. Append extra to slips.\n# 2. Print the first slip with indexing.\n# 3. Print the last two slips with a slice.\n",
+            "slips = ['58', '65', '71']\nextra = '99'\n",
             [], false, SkillLists),
 
         new("c3.filter", BeatKind.Code, "Filter punched rows",
@@ -150,9 +150,9 @@ internal static class CaseCurriculum
                 "Use a for loop to print \"MATCH <entry>\" for every entry in tray starting with \"PUNCHED\".",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("2 punched of 4", "MATCH PUNCHED ferry 62 dock\nMATCH PUNCHED ferry 62 boat")
+                    new("2 punched of 4", "MATCH PUNCHED ferry 65 dock\nMATCH PUNCHED ferry 65 boat")
                     {
-                        Inject = Map(("tray", "['ISSUED bus fare', 'PUNCHED ferry 62 dock', 'UNMATCHED stub', 'PUNCHED ferry 62 boat']"))
+                        Inject = Map(("tray", "['ISSUED bus fare', 'PUNCHED ferry 65 dock', 'UNMATCHED stub', 'PUNCHED ferry 65 boat']"))
                     },
                     new("2 punched of 3", "MATCH PUNCHED staff pass\nMATCH PUNCHED ferry 65 dock")
                     {
@@ -163,8 +163,8 @@ internal static class CaseCurriculum
                         Inject = Map(("tray", "['ISSUED fare', 'UNMATCHED half', 'PUNCHED ferry 71 boat']"))
                     }
                 ]) { Techniques = [Technique.For] },
-            "tray = ['ISSUED bus fare', 'PUNCHED ferry 62 dock', 'PUNCHED ferry 62 boat']\nfor entry in tray:\n    # Check if entry starts with \"PUNCHED\" and print \"MATCH\", entry\n    pass\n",
-            "tray = ['ISSUED bus fare', 'PUNCHED ferry 62 dock', 'PUNCHED ferry 62 boat']\n",
+            "tray = ['ISSUED bus fare', 'PUNCHED ferry 65 dock', 'PUNCHED ferry 65 boat']\nfor entry in tray:\n    # Check if entry starts with \"PUNCHED\" and print \"MATCH\", entry\n    pass\n",
+            "tray = ['ISSUED bus fare', 'PUNCHED ferry 65 dock', 'PUNCHED ferry 65 boat']\n",
             [], false, SkillLists),
 
         new("c3.match", BeatKind.Code, "Slip pairing function",
@@ -175,10 +175,10 @@ internal static class CaseCurriculum
                 "Define match_slips with def and return so it handles single matches, duplicates, zero matches, and multiple matches.",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("One shared slip", "1") { After = "print(match_slips(['62', '71'], ['62', '99']))" },
-                    new("Duplicate dock slip", "1") { After = "print(match_slips(['62', '62'], ['62']))" },
-                    new("No shared slip", "0") { After = "print(match_slips(['62'], ['99']))" },
-                    new("Two shared slips", "2") { After = "print(match_slips(['44', '62', '84'], ['84', '44', '99']))" }
+                    new("One shared slip", "1") { After = "print(match_slips(['65', '71'], ['65', '99']))" },
+                    new("Duplicate dock slip", "1") { After = "print(match_slips(['65', '65'], ['65']))" },
+                    new("No shared slip", "0") { After = "print(match_slips(['65'], ['99']))" },
+                    new("Two shared slips", "2") { After = "print(match_slips(['44', '65', '84'], ['84', '44', '99']))" }
                 ]) { Techniques = [Technique.DefReturn] },
             "def match_slips(dock_slips, boat_slips):\n    counted = []\n    # Add each slip present in both lists once, then return len(counted).\n    return len(counted)\n",
             "def match_slips(dock_slips, boat_slips):\n    pass\n",
@@ -186,7 +186,7 @@ internal static class CaseCurriculum
 
         new("c3.scope", BeatKind.Choice, "Return versus print and local scope",
             "print() writes characters to the screen; return hands a value back to the caller and ends the function. Variables assigned inside a function belong to its local scope and do not exist outside it.",
-            "def count_pairs(dock, boat):\n    total = 0\n    for n in dock:\n        if n in boat:\n            total = total + 1\n    print(total)\n\nresult = count_pairs([\"62\"], [\"62\"])\nprint(\"Saved:\", result)\n\nWhat does the last line print, and what happens if you read total outside the function?",
+            "def count_pairs(dock, boat):\n    total = 0\n    for n in dock:\n        if n in boat:\n            total = total + 1\n    print(total)\n\nresult = count_pairs([\"65\"], [\"65\"])\nprint(\"Saved:\", result)\n\nWhat does the last line print, and what happens if you read total outside the function?",
             null, "", "",
             [
                 new("Saved: 1 — and total equals 1 outside the function.", false,
@@ -206,21 +206,21 @@ internal static class CaseCurriculum
                 "Use tuple unpacking and a dictionary to count non-void stamps per number, then print the count for target (0 if missing).",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("62 with one void skipped", "2")
+                    new("65 with one void skipped", "2")
                     {
-                        Inject = Map(("stamps", "[('62', 'dock'), ('62', 'boat'), ('62', 'void'), ('99', 'boat')]"), ("target", "'62'"))
+                        Inject = Map(("stamps", "[('65', 'dock'), ('65', 'boat'), ('65', 'void'), ('99', 'boat')]"), ("target", "'65'"))
                     },
                     new("99 single boat stamp", "1")
                     {
-                        Inject = Map(("stamps", "[('62', 'dock'), ('62', 'boat'), ('99', 'boat')]"), ("target", "'99'"))
+                        Inject = Map(("stamps", "[('65', 'dock'), ('65', 'boat'), ('99', 'boat')]"), ("target", "'99'"))
                     },
                     new("Missing transfer 99", "0")
                     {
                         Inject = Map(("stamps", "[('44', 'dock'), ('44', 'void'), ('71', 'boat')]"), ("target", "'99'"))
                     }
                 ]) { Techniques = [Technique.TupleUnpack, Technique.Dict] },
-            "stamps = [('62', 'dock'), ('62', 'boat'), ('62', 'void'), ('99', 'boat')]\ntarget = '62'\ncounts = {}\nfor number, side in stamps:\n    # Skip side == 'void' and increment counts[number].\n    pass\n# Print counts.get(target, 0)\n",
-            "stamps = [('62', 'dock'), ('62', 'boat'), ('62', 'void'), ('99', 'boat')]\ntarget = '62'\n",
+            "stamps = [('65', 'dock'), ('65', 'boat'), ('65', 'void'), ('99', 'boat')]\ntarget = '65'\ncounts = {}\nfor number, side in stamps:\n    # Skip side == 'void' and increment counts[number].\n    pass\n# Print counts.get(target, 0)\n",
+            "stamps = [('65', 'dock'), ('65', 'boat'), ('65', 'void'), ('99', 'boat')]\ntarget = '65'\n",
             [], false, SkillMaps),
 
         new("c3.sets", BeatKind.Code, "Set deduplication and overlap",
@@ -231,9 +231,9 @@ internal static class CaseCurriculum
                 "Use set() to find the transfer numbers shared by dock_log and boat_log, and print sorted(...) of the shared set.",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("Two shared with duplicates", "['62', '84']")
+                    new("Two shared with duplicates", "['65', '84']")
                     {
-                        Inject = Map(("dock_log", "['62', '62', '71', '84']"), ("boat_log", "['84', '62', '99', '62']"))
+                        Inject = Map(("dock_log", "['65', '65', '71', '84']"), ("boat_log", "['84', '65', '99', '65']"))
                     },
                     new("One shared", "['53']")
                     {
@@ -241,11 +241,11 @@ internal static class CaseCurriculum
                     },
                     new("None shared", "[]")
                     {
-                        Inject = Map(("dock_log", "['62', '71']"), ("boat_log", "['99']"))
+                        Inject = Map(("dock_log", "['65', '71']"), ("boat_log", "['99']"))
                     }
                 ]) { Techniques = [Technique.Set] },
-            "dock_log = ['62', '62', '71', '84']\nboat_log = ['84', '62', '99', '62']\n# Convert both logs to sets, find their intersection, and print sorted(...).\n",
-            "dock_log = ['62', '62', '71', '84']\nboat_log = ['84', '62', '99', '62']\n",
+            "dock_log = ['65', '65', '71', '84']\nboat_log = ['84', '65', '99', '65']\n# Convert both logs to sets, find their intersection, and print sorted(...).\n",
+            "dock_log = ['65', '65', '71', '84']\nboat_log = ['84', '65', '99', '65']\n",
             [], false, SkillMaps),
 
         new("c3.parse", BeatKind.Code, "Copper tape timestamp parser",
@@ -256,7 +256,7 @@ internal static class CaseCurriculum
                 "Use .split(), .strip(), and a list comprehension to print the cleaned list of non-empty timestamps.",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("Spaces and blank gap", "['00:12', '00:19', '00:24']") { Inject = Map(("raw_log", "' 00:12 ,  , 00:19 , 00:24 '")) },
+                    new("Spaces and blank gap", "['00:16', '00:19', '00:24']") { Inject = Map(("raw_log", "' 00:16 ,  , 00:19 , 00:24 '")) },
                     new("Tight commas with gap", "['23:58', '23:59']") { Inject = Map(("raw_log", "'23:58,   ,23:59'")) },
                     new("All blank", "[]") { Inject = Map(("raw_log", "'  ,   '")) }
                 ]) { Techniques = [Technique.Split, Technique.Strip, Technique.ListComp] },
@@ -348,9 +348,9 @@ internal static class CaseCurriculum
                     {
                         After = "rec = SignalRecord('drum', '23:58', False)\nprint(rec.channel, rec.timestamp, rec.summary())"
                     },
-                    new("Verified ferry record", "True ferry@00:12 [OK]")
+                    new("Verified ferry record", "True ferry@00:16 [OK]")
                     {
-                        After = "rec = SignalRecord('ferry', '00:12', True)\nprint(rec.verified, rec.summary())"
+                        After = "rec = SignalRecord('ferry', '00:16', True)\nprint(rec.verified, rec.summary())"
                     }
                 ]) { Techniques = [Technique.ClassInit, Technique.Method] },
             "class SignalRecord:\n    def __init__(self, channel, timestamp, verified):\n        self.channel = channel\n        self.timestamp = timestamp\n        self.verified = verified\n\n    def summary(self):\n        # Return \"<channel>@<timestamp> [OK]\" or \"[UNVERIFIED]\"\n        pass\n",
@@ -396,9 +396,9 @@ internal static class CaseCurriculum
                     {
                         Inject = Map(("raw_records", "['{\"channel\": \"copper\", \"reading\": \"14\"}', '{broken', '{\"channel\": \"drum\"}', '{\"channel\": \"ferry\", \"reading\": \"bad\"}', '{\"channel\": \"relay\", \"reading\": 9}']"))
                     },
-                    new("2 valid, 0 corrupted", "dock:62\nboat:62\nVALID=2 SKIPPED=0")
+                    new("2 valid, 0 corrupted", "dock:65\nboat:65\nVALID=2 SKIPPED=0")
                     {
-                        Inject = Map(("raw_records", "['{\"channel\": \"dock\", \"reading\": 62}', '{\"channel\": \"boat\", \"reading\": \"62\"}']"))
+                        Inject = Map(("raw_records", "['{\"channel\": \"dock\", \"reading\": 65}', '{\"channel\": \"boat\", \"reading\": \"65\"}']"))
                     },
                     new("0 valid, 2 corrupted", "VALID=0 SKIPPED=2")
                     {
@@ -469,9 +469,9 @@ internal static class CaseCurriculum
                 "Use def/return, .split(), .strip(), dicts, and sets to return {\"shared\": [...], \"copper_only\": [...]}.",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("Overlap plus two live timestamps", "[('23:58', 'VOICE', 'COUGH')]\n[('00:12', 'FERRY'), ('23:59', 'SPEECH')]")
+                    new("Overlap plus two live timestamps", "[('23:58', 'VOICE', 'COUGH')]\n[('00:16', 'FERRY'), ('23:59', 'SPEECH')]")
                     {
-                        After = "r = correlate_logs(' 23:58=VOICE , 23:59=SPEECH , 00:12=FERRY ', ' 23:58=COUGH , 00:05=HUM ')\nprint(r['shared'])\nprint(r['copper_only'])"
+                        After = "r = correlate_logs(' 23:58=VOICE , 23:59=SPEECH , 00:16=FERRY ', ' 23:58=COUGH , 00:05=HUM ')\nprint(r['shared'])\nprint(r['copper_only'])"
                     },
                     new("Duplicates and full overlap", "[('00:01', 'CALL', 'DRUM'), ('23:58', 'LIVE', 'TAPE')]\n[]")
                     {
@@ -492,7 +492,7 @@ internal static class CaseCurriculum
                 "Use def/return, .split(), .strip(), and a dict to parse \"TIME=TAG\" items into a dictionary.",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("Two entries with blanks", "[('00:12', 'FERRY'), ('23:58', 'VOICE')]") { After = "print(sorted(parse_tags(' 23:58=VOICE ,  , 00:12 = FERRY ').items()))" },
+                    new("Two entries with blanks", "[('00:16', 'FERRY'), ('23:58', 'VOICE')]") { After = "print(sorted(parse_tags(' 23:58=VOICE ,  , 00:16 = FERRY ').items()))" },
                     new("Single entry", "[('23:59', 'LIVE')]") { After = "print(sorted(parse_tags('23:59=LIVE').items()))" },
                     new("Empty string", "[]") { After = "print(sorted(parse_tags(' , ').items()))" }
                 ]) { Techniques = [Technique.DefReturn, Technique.Dict, Technique.Split, Technique.Strip] },
@@ -507,13 +507,13 @@ internal static class CaseCurriculum
                 "Use def/return, .split(), .strip(), dicts, and sets to return {\"confirmed\": [...], \"dock_only\": [...]}.",
                 TaskContractKind.RequiresTechnique,
                 [
-                    new("62 confirmed, 71 dock-only", "[('62', '00:12', '00:12')]\n[('71', '00:19')]")
+                    new("65 confirmed, 71 dock-only", "[('65', '00:16', '00:16')]\n[('71', '00:19')]")
                     {
-                        After = "r = correlate_manifests(' 62=00:12 ;  ; 71=00:19 ', ' 62=00:12 ; 99=00:25 ')\nprint(r['confirmed'])\nprint(r['dock_only'])"
+                        After = "r = correlate_manifests(' 65=00:16 ;  ; 71=00:19 ', ' 65=00:16 ; 99=00:25 ')\nprint(r['confirmed'])\nprint(r['dock_only'])"
                     },
-                    new("Two confirmed", "[('44', '23:50', '23:51'), ('62', '00:12', '00:12')]\n[]")
+                    new("Two confirmed", "[('44', '23:50', '23:51'), ('65', '00:16', '00:16')]\n[]")
                     {
-                        After = "r = correlate_manifests('62=00:12;44=23:50', '44=23:51;62=00:12')\nprint(r['confirmed'])\nprint(r['dock_only'])"
+                        After = "r = correlate_manifests('65=00:16;44=23:50', '44=23:51;65=00:16')\nprint(r['confirmed'])\nprint(r['dock_only'])"
                     },
                     new("None confirmed", "[]\n[('84', '00:30')]")
                     {
@@ -801,7 +801,7 @@ internal static class CaseCurriculum
         ["c3.filter"] =
         [
             "for entry in tray:\n    print('MATCH', entry)",
-            "print('MATCH PUNCHED ferry 62 dock')\nprint('MATCH PUNCHED ferry 62 boat')"
+            "print('MATCH PUNCHED ferry 65 dock')\nprint('MATCH PUNCHED ferry 65 boat')"
         ],
         ["c3.match"] =
         [

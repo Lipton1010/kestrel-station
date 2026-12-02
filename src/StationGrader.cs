@@ -82,7 +82,9 @@ internal static class StationGrader
     /// A null grade shows "Awaiting test". Non-ASCII characters are shown as escape sequences.</summary>
     internal static string Readout(GraderContract contract, GradeOutcome? grade)
     {
-        static string Ascii(string text) => Regex.Replace(text, @"[^ -~]", m => $"\\u{(int)m.Value[0]:X4}");
+        static string Ascii(string text) => Regex.Replace(text.Replace('·', '-').Replace('—', '-').Replace('–', '-')
+            .Replace('‘', '\'').Replace('’', '\'').Replace('“', '"').Replace('”', '"').Replace("→", "->").Replace("…", "..."),
+            @"[^ -~]", m => $"\\u{(int)m.Value[0]:X4}");
         static string Output(string text) => Normalize(text) is { Length: > 0 } value
             ? Ascii(value.Replace("\n", " / ")) : "-- (no output)";
 

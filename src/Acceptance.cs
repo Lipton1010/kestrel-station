@@ -48,6 +48,7 @@ internal static class Acceptance
 
         await VerifyRelayAsync(runner).ConfigureAwait(false);
         await GraderAcceptance.RunAsync(runner).ConfigureAwait(false);
+        await CurriculumAcceptance.RunAsync(runner).ConfigureAwait(false);
         VerifyRelayInterface();
         await VerifyStoryAsync(runner).ConfigureAwait(false);
         await VerifyDirectorAsync().ConfigureAwait(false);

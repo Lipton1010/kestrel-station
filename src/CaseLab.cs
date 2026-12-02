@@ -70,7 +70,8 @@ internal sealed class CaseLab : Form
         layout.Controls.Add(workPane, 1, 2);
         tutor = new FieldDeskPanel((tier, ticket) => new(beat.Id, ticket, state.CaseCards(), editor?.Text ?? "",
             HelpTier: tier, QuietMode: state.QuietMode, OutcomeKind: last?.Kind ?? GradeOutcomeKind.None,
-            FailureDetail: last?.PlainEnglishNudge ?? "", IsFirstFailure: firstFailure, DifficultyMode: state.DifficultyMode),
+            FailureDetail: last?.PlainEnglishNudge ?? "", IsFirstFailure: firstFailure, DifficultyMode: state.DifficultyMode,
+            UnlockedSkills: FieldNotebook.UnlockedSkillTitles(state)),
             _ => { state.MarkHelp(beat.Id); SaveDraft(); }, () => { state.QuietMode = !state.QuietMode; SaveDraft(); });
         layout.Controls.Add(tutor, 1, 3);
         tutor.ResponseChanged += Fit;

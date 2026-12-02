@@ -1132,7 +1132,7 @@ internal sealed class SeasonDesk : Form
         return new(radio.SeasonSceneKey, turn, radio.SeasonDirectorEvidence(), editor.Text,
             failedSource == editor.Text ? failedOutput : "", failedSource == editor.Text ? diagnostic : "",
             liveChecks.Text, failed, runPrediction, tier, masteryStreak, radio.QuietMode,
-            Math.Min(7, radio.SeasonStep + 3));
+            Math.Min(7, radio.SeasonStep + 3), DifficultyMode: radio.DifficultyMode, UnlockedSkills: FieldNotebook.UnlockedSkillTitles(radio));
     }
 
     private void ArrangeDesk()

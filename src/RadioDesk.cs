@@ -762,7 +762,8 @@ public class RadioDesk : Form
         return new DirectorContext(state.SceneKey, ticket, state.OpeningEvidence, editor.Text,
             matches ? lastResult?.Output ?? "" : "", matches && lastResult is { Success: false, Stopped: false } ? lastResult.Error : "",
             FormatChecks(rows), rows.Where(row => row.Passed == false).Select(row => row.Key).ToArray(),
-            matches ? observedPrediction : prediction.Text.Trim(), tier, masteryStreak, state.QuietMode, Math.Min(2, state.Stage), DifficultyMode: state.DifficultyMode);
+            matches ? observedPrediction : prediction.Text.Trim(), tier, masteryStreak, state.QuietMode, Math.Min(2, state.Stage), DifficultyMode: state.DifficultyMode,
+            UnlockedSkills: FieldNotebook.UnlockedSkillTitles(state));
     }
 
     private Task Coach(int tier, bool unsolicited = false) => tutor.CoachAsync(tier, unsolicited);
@@ -1020,7 +1021,7 @@ public class RadioDesk : Form
         string[] Cards() => studying ? [.. state.InspectedEvidence, .. state.CaseCards()] : state.OpeningEvidence;
         var notebook = new FieldNotebook(clues, Level(), state.NotebookNotes, notes => { state.NotebookNotes = notes; state.Save(); }, music.Checked, effects.Checked,
             (musicOn, effectsOn) => { music.Checked = musicOn; effects.Checked = effectsOn; SaveProgress(); }, Cards(),
-            !studying && state.Stage >= 3 ? state.LatestRadioReply : "");
+            !studying && state.Stage >= 3 ? state.LatestRadioReply : "", state);
         if (booleanLesson) notebook.ShowBooleanLesson();
         if (owner == null)
         {
