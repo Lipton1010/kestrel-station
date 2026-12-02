@@ -124,6 +124,16 @@ internal static class SeasonAcceptance
             Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", directory);
             var fresh = RadioState.Load();
             Require(!fresh.HasSave && fresh.CaseLabsGrandfathered.Count == 0, "New save skipped a lab.");
+            Require(FieldTheme.ListTextFlags.HasFlag(TextFormatFlags.NoPrefix), "Owner-drawn lists must preserve literal ampersands.");
+            foreach (string id in RadioState.Cases)
+            {
+                var lab = CaseCurriculum.Lab(id);
+                var extra = CaseCurriculum.Lab(CaseIds.ExtraFor(id));
+                Require(CaseLab.ProgressLabel(lab, lab.Beats[1], 1) == $"Step 2/{lab.Beats.Length}" &&
+                    CaseLab.ProgressLabel(extra, extra.Beats[0], 0) == "Challenge" &&
+                    CaseLab.ProgressLabel(extra, extra.Corrective!, 0) == "Drill" &&
+                    CaseLab.ProgressLabel(extra, extra.FreshCheck!, 0) == "Fresh check", $"Wrong progress label for {id}.");
+            }
             fresh.SeasonStep = 8;
             fresh.Save();
             Require(RadioState.Load().CaseLabsGrandfathered.Count == 0, "New saves must never be grandfathered on reload.");
@@ -315,6 +325,27 @@ internal static class SeasonAcceptance
                             status.Text == error && seasonDraft.Text == "raise ValueError('test slip')" &&
                             DeskButton("Extra credit · Earned").Visible, "A side lab cleared the live desk failure, traceback or draft.");
                         desk.Close();
+                        state.SeasonPlayedToEnding = true;
+                        foreach (int step in new[] { SeasonExercise.Practice, SeasonExercise.Finale, SeasonExercise.Complete })
+                        {
+                            state.SeasonStep = step;
+                            using var finale = new SeasonDesk(state, _ => { })
+                            { StartPosition = FormStartPosition.Manual, Location = form.Location, ShowInTaskbar = false, Size = form.Size };
+                            finale.Show(form);
+                            var labels = Children(finale).OfType<Label>().ToArray();
+                            Require(labels.Any(l => l.Text == "FIELD INVESTIGATION  /  CASE 04") &&
+                                labels.Any(l => l.Text == "Someone else's desk"), "Case 04 desk header lost its case number or title.");
+                            if (step == SeasonExercise.Complete)
+                            {
+                                var filing = CaseStory.StandardFilings(state.SeasonKnown)[1];
+                                Children(finale).OfType<Button>().Single(b => b.Text == filing.Label).PerformClick();
+                                string filed = $"Final Dossier filed · {filing.Label}{Environment.NewLine}";
+                                Require(labels.Any(l => l.Visible && l.Text.StartsWith(filed, StringComparison.Ordinal)), "Filing did not update the mission brief.");
+                                using var resumed = new SeasonDesk(RadioState.Load(), _ => { });
+                                Require(Children(resumed).OfType<Label>().Any(l => l.Text.StartsWith(filed, StringComparison.Ordinal)), "Filed line was lost on reopen.");
+                            }
+                            finale.Close();
+                        }
                     }
                     catch (Exception e) { failure = e; }
                     finally { form.Close(); }

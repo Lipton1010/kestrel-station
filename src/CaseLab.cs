@@ -153,11 +153,16 @@ internal sealed class CaseLab : Form
         SaveDraft();
     }
 
+    internal static string ProgressLabel(CaseLabSpec lab, LabBeat current, int index)
+    {
+        if (!lab.ExtraCredit) return $"Step {index + 1}/{lab.Beats.Length}";
+        return current == lab.Corrective ? "Drill" : current == lab.FreshCheck ? "Fresh check" : "Challenge";
+    }
+
     private void UpdateBadge()
     {
-        int step = index + 1, total = spec.Beats.Length;
-        if (beat == spec.Corrective || beat == spec.FreshCheck) { step = beat == spec.Corrective ? 2 : 3; total = 3; }
-        badge.Text = $"Step {step}/{total} · Streak: {state.CurrentStreak}";
+        string streak = $"Streak: {state.CurrentStreak}";
+        badge.Text = itemPage ? streak : $"{ProgressLabel(spec, beat, index)} · {streak}";
         if (progress != null)
         {
             var checks = spec.Beats.Where(b => b.Kind is BeatKind.Code or BeatKind.Choice).ToArray();
@@ -200,7 +205,7 @@ internal sealed class CaseLab : Form
         }
         else if (itemPage || beat.Kind == BeatKind.Recap)
         {
-            if (!itemPage) brief.Controls.Add(Caption(CaseStory.BeatFrame(beat.Id)));
+            brief.Controls.Add(Caption(itemPage ? CaseStory.Recap(spec.CaseId) : CaseStory.BeatFrame(beat.Id)));
             brief.Controls.Add(Caption(itemPage ? "EQUIPMENT ONLINE" : "SKILLS PRACTISED"));
             string payoff = itemPage ? CaseStory.Item(spec.ItemId).Name + "\n" + CaseStory.Item(spec.ItemId).LogLine : CaseStory.Recap(LabId);
             if (!itemPage) brief.Controls.Add(Caption(string.Join(" · ", spec.Beats.Select(b => b.SkillTag).Where(s => s.Length > 0).Distinct())));
@@ -219,13 +224,6 @@ internal sealed class CaseLab : Form
             if (beat.Kind == BeatKind.Choice) ChoicePage();
             else if (beat.Kind == BeatKind.Code) CodePage();
             else ActionButton("Continue", Next);
-        }
-        if (LabId is CaseIds.Case04 or CaseIds.Extra04)
-        {
-            var plate = new SeasonBackdrop { Dock = DockStyle.Top, Height = Font.Height * 6, Image = SeasonArt.Frame(state, CaseIds.Case04),
-                AccessibleName = "Ridge relay station" };
-            plate.SizeChanged += (_, _) => plate.SetLayout(plate.Height, 1, .4f);
-            brief.Controls.Add(plate);
         }
         tutor.Sync();
         Fit();

@@ -217,7 +217,7 @@ internal sealed class DeskComboBox : ComboBox
         e.Graphics.FillRectangle(paper, e.Bounds);
         string label = e.Index >= 0 ? GetItemText(Items[e.Index]) ?? "" : Text;
         TextRenderer.DrawText(e.Graphics, label, Font, e.Bounds, ForeColor,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            FieldTheme.ListTextFlags | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         e.DrawFocusRectangle();
     }
 
@@ -302,6 +302,7 @@ internal sealed class DeskComboBox : ComboBox
 
 internal static class FieldTheme
 {
+    internal const TextFormatFlags ListTextFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
     private static readonly Color Field = Color.FromArgb(18, 28, 29), Ink = Color.FromArgb(223, 220, 202), Accent = Color.FromArgb(204, 176, 111);
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
@@ -331,11 +332,16 @@ internal static class FieldTheme
         Fit();
     }
 
-    internal static void UseDarkTitleBar(Form form)
+    internal static void UseDarkTitleBar(Form form, bool refreshOnActivation = false)
     {
         void ApplyTitleBar() { int dark = 1; DwmSetWindowAttribute(form.Handle, 20, ref dark, sizeof(int)); }
         form.HandleCreated += (_, _) => ApplyTitleBar();
         form.StyleChanged += (_, _) => { if (form.IsHandleCreated) ApplyTitleBar(); };
+        if (refreshOnActivation)
+        {
+            form.Shown += (_, _) => ApplyTitleBar();
+            form.Activated += (_, _) => ApplyTitleBar();
+        }
     }
 
     internal static Label CreateNavigationHint(Control scene, Panel navigation)
@@ -448,7 +454,7 @@ internal static class FieldTheme
                 list.HandleCreated += (_, _) => SizeRow();
                 list.FontChanged += (_, _) => SizeRow();
                 SizeRow();
-                list.DrawItem += (_, e) => { if (e.Index < 0) return; bool selected = (e.State & DrawItemState.Selected) != 0; using var bg = new SolidBrush(selected ? Color.FromArgb(87, 74, 48) : Field); e.Graphics.FillRectangle(bg, e.Bounds); TextRenderer.DrawText(e.Graphics, list.Items[e.Index]?.ToString(), e.Font, e.Bounds, Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter); e.DrawFocusRectangle(); };
+                list.DrawItem += (_, e) => { if (e.Index < 0) return; bool selected = (e.State & DrawItemState.Selected) != 0; using var bg = new SolidBrush(selected ? Color.FromArgb(87, 74, 48) : Field); e.Graphics.FillRectangle(bg, e.Bounds); TextRenderer.DrawText(e.Graphics, list.Items[e.Index]?.ToString(), e.Font, e.Bounds, Ink, ListTextFlags); e.DrawFocusRectangle(); };
             }
             Style(c);
         }

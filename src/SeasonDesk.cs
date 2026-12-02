@@ -774,7 +774,7 @@ internal sealed class SeasonDesk : Form
     private void ShowStep(bool loadDraft = true)
     {
         int step = radio.SeasonStep;
-        sceneLine.Text = step < SeasonExercise.Loop ? "FIELD INVESTIGATION  /  CASE 02" : step < SeasonExercise.Practice ? "FIELD INVESTIGATION  /  CASE 03" : "FIELD INVESTIGATION  /  FINALE";
+        sceneLine.Text = "FIELD INVESTIGATION  /  CASE " + CurrentCase[^2..];
         title.Text = step switch
         {
             < SeasonExercise.Loop => "The records room",
@@ -784,12 +784,10 @@ internal sealed class SeasonDesk : Form
 
         string registerId = SeasonStory.RegisterId(radio.Route, radio.RouteFirstChoice);
         art.RegisterCard = step == SeasonExercise.Register && registerId != "D8" ? registerId : "";
-        bool fareBoarded = verdicts.TryGetValue(SeasonExercise.Records[0], out var fareVerdict) &&
-            fareVerdict.Equals("BOARDED", StringComparison.OrdinalIgnoreCase);
         account.Text = (step switch
         {
             SeasonExercise.Register => SeasonStory.Opening(radio.Route, radio.RouteFirstChoice),
-            SeasonExercise.Checker => SeasonStory.RulePrompt + (fareBoarded ? "\n\n" + SeasonStory.FareReaction : ""),
+            SeasonExercise.Checker => SeasonStory.RulePrompt + (FareBoarded ? "\n\n" + SeasonStory.FareReaction : ""),
             SeasonExercise.Attribution => CaseClosed ? SeasonStory.CaseTwoClosing(PrivateDraft, radio.Route, radio.RouteFirstChoice)
                 : SeasonStory.FareResolved + "\n\n" + SeasonStory.AttributionPromptFor(radio.Route, radio.RouteFirstChoice),
             SeasonExercise.Loop => SeasonStory.ShutdownPrompt,
@@ -811,27 +809,10 @@ internal sealed class SeasonDesk : Form
             SeasonExercise.Practice => SeasonStory.PracticeInstruction(radio.Route, radio.RouteFirstChoice),
             _ => ""
         }).ReplaceLineEndings(Environment.NewLine);
-        instruction.Text = step switch
-        {
-            SeasonExercise.Register => SeasonStory.RecordsPrompt,
-            SeasonExercise.Checker when fareBoarded && editor.Text.Contains(SeasonExercise.StarterFareRule, StringComparison.Ordinal) => SeasonStory.FareRepair,
-            SeasonExercise.Checker => "Run all four records. Find which condition treats an issued fare as proof of boarding.",
-            SeasonExercise.Attribution => CaseClosed
-                ? "Case 02 is closed. Your checker is saved and can be exported as a Python script. Open case 03 when you are ready."
-                : "Choose whose account your report will carry.",
-            SeasonExercise.Loop when LoopReady => "Read what Python printed for both trays. Next, Ada will put the ferry halves together.",
-            SeasonExercise.Loop => SeasonStory.LoopPrompt + " Use the loop to print BOARDED and each original row.",
-            SeasonExercise.Function => SeasonStory.FunctionInstructionFor(radio.SeasonKnown.Spare),
-            SeasonExercise.Disposition => Filed ? SeasonStory.DecideInstruction : SeasonStory.ShutdownInstructionFor(radio.SeasonKnown.PairingRun),
-            SeasonExercise.Practice => "Run your earned checker against the unchecked slips. Try one of your own, too.",
-            SeasonExercise.Finale => "Write your title, opening, clue findings, decision, and two endings. Set Test clue 1 and Test clue 2 to answers your first prompt accepts. The desk tries each with decisions 1 and 2.",
-            _ => "Both endings and changed input are verified. Play your mystery here or save it as a standalone Python file."
-        };
         bool gated = GateClosed(radio);
         if (gated)
         {
             account.Text = CaseStory.LabIntro(CurrentCase).ReplaceLineEndings(Environment.NewLine);
-            instruction.Text = "Complete the case lab to open this investigation.";
             exhibit.Clear();
         }
         labActions.Visible = gated;
@@ -928,8 +909,36 @@ internal sealed class SeasonDesk : Form
         ArrangeDesk();
     }
 
+    private bool FareBoarded => verdicts.TryGetValue(SeasonExercise.Records[0], out var verdict) &&
+        verdict.Equals("BOARDED", StringComparison.OrdinalIgnoreCase);
+
+    private string StepInstruction() => radio.SeasonStep switch
+    {
+        _ when GateClosed(radio) => "Complete the case lab to open this investigation.",
+        SeasonExercise.Register => SeasonStory.RecordsPrompt,
+        SeasonExercise.Checker when FareBoarded && editor.Text.Contains(SeasonExercise.StarterFareRule, StringComparison.Ordinal) => SeasonStory.FareRepair,
+        SeasonExercise.Checker => "Run all four records. Find which condition treats an issued fare as proof of boarding.",
+        SeasonExercise.Attribution => CaseClosed
+            ? "Case 02 is closed. Your checker is saved and can be exported as a Python script. Open case 03 when you are ready."
+            : "Choose whose account your report will carry.",
+        SeasonExercise.Loop when LoopReady => "Read what Python printed for both trays. Next, Ada will put the ferry halves together.",
+        SeasonExercise.Loop => SeasonStory.LoopPrompt + " Use the loop to print BOARDED and each original row.",
+        SeasonExercise.Function => SeasonStory.FunctionInstructionFor(radio.SeasonKnown.Spare),
+        SeasonExercise.Disposition => Filed ? SeasonStory.DecideInstruction : SeasonStory.ShutdownInstructionFor(radio.SeasonKnown.PairingRun),
+        SeasonExercise.Practice => "Run your earned checker against the unchecked slips. Try one of your own, too.",
+        SeasonExercise.Finale => "Write your title, opening, clue findings, decision, and two endings. Set Test clue 1 and Test clue 2 to answers your first prompt accepts. The desk tries each with decisions 1 and 2.",
+        _ => "Both endings and changed input are verified. Play your mystery here or save it as a standalone Python file."
+    };
+
     private void RefreshCaseItems()
     {
+        string? filed = radio.DossierFiling switch
+        {
+            "" => null,
+            RadioState.CompleteFiling => "Complete Record",
+            var id => CaseStory.StandardFilings(radio.SeasonKnown).FirstOrDefault(f => f.Id == id).Label
+        };
+        instruction.Text = filed == null ? StepInstruction() : $"Final Dossier filed · {filed}{Environment.NewLine}{StepInstruction()}";
         art.Image = SeasonArt.Frame(radio, CurrentCase);
         string extra = CaseIds.ExtraFor(CurrentCase);
         extraCredit.Visible = CaseProgress.ExtraUnlocked(radio, extra);
@@ -960,6 +969,7 @@ internal sealed class SeasonDesk : Form
                     Save();
                     RefreshCaseItems();
                     ArrangeDesk();
+                    storyPane.AutoScrollPosition = Point.Empty;
                 });
                 return button;
             }
@@ -1191,8 +1201,9 @@ internal sealed class SeasonDesk : Form
             header.SetBounds(0, 0, w, headerHeight);
             header.BackColor = compact ? BackColor : Color.Transparent;
 
-            int top = Math.Min(h - 1, Math.Max(headerHeight + U(25), (int)(h * (compact ? .22 : .37))));
-            art.SetLayout(top, compact ? headerHeight : 0, step is >= SeasonExercise.Loop and < SeasonExercise.Practice ? .52f : .40f);
+            int top = Math.Min(h - 1, Math.Max(headerHeight + U(25), (int)(h * (compact ? .26 : .37))));
+            // Compact banners center on the evidence spread across the blotter.
+            art.SetLayout(top, compact ? headerHeight : 0, step >= SeasonExercise.Finale ? .73f : .78f);
             int dockHeight = Math.Max(1, h - top);
             desk.SetBounds(0, top, w, dockHeight);
             int tutorHeight = Math.Min(dockHeight / 2, tutor.Fit(scale, workWidth, Font, editor.Font, testsLine.Font));
