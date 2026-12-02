@@ -5,6 +5,8 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--check-legacy-saves", var fixtures, var legacyReceipt])
+            return LegacySaveCheck.Run(fixtures, legacyReceipt);
         if (args is ["--check-tutor-lifecycle", var lifecycleReceipt])
             return FieldDeskCheck.Lifecycle(lifecycleReceipt).GetAwaiter().GetResult();
         if (args is ["--compare-tutor", var comparison])
