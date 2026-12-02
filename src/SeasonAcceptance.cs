@@ -232,16 +232,21 @@ internal static class SeasonAcceptance
                 RadioAudio.SelectMusic(id, _ => false) == "music.wav", "Wrong case music or fallback.");
         Require(RadioAudio.SelectMusic(null, _ => true) == "music.wav", "Chapter 01 music changed.");
         string Frame(string id, bool earned, bool complete, params string[] files) =>
-            SeasonArt.SelectFrame(id, true, "finale-nomug.png", earned, complete, files.Contains);
+            SeasonArt.SelectFrame(id, true, "finale-nomug.png", earned, complete, true, files.Contains);
+        string Late(bool earned, bool complete, params string[] files) =>
+            SeasonArt.SelectFrame(CaseIds.Case04, true, "finale-nomug.png", earned, complete, false, files.Contains);
         Require(Frame(CaseIds.Case02, true, false) == "records-tape.png" &&
             Frame(CaseIds.Case02, true, false, "records-audit.png") == "records-audit.png" &&
+            SeasonArt.SelectFrame(CaseIds.Case02, false, "", true, false, false, new[] { "records-audit.png" }.Contains) == "archive.png" &&
+            SeasonArt.SelectFrame(CaseIds.Case02, false, "", true, false, false, new[] { "records-audit-archive.png" }.Contains) == "records-audit-archive.png" &&
             Frame(CaseIds.Case03, true, false, "shutdown-correlator.png") == "shutdown-correlator.png" &&
             Frame(CaseIds.Case03, true, false) == "shutdown.png" &&
-            Frame(CaseIds.Case04, true, true, "finale-complete.png", "ridge-dossier.png") == "finale-complete.png" &&
-            Frame(CaseIds.Case04, true, true, "ridge-dossier.png") == "ridge-dossier.png" &&
+            Late(true, true, "finale-complete.png", "ridge-dossier.png") == "finale-complete.png" &&
+            Frame(CaseIds.Case04, true, false, "ridge-dossier.png", "ridge-relay.png") == "ridge-dossier.png" &&
             Frame(CaseIds.Case04, false, false, "ridge-relay.png") == "ridge-relay.png" &&
+            Late(true, false, "ridge-dossier.png", "ridge-relay.png", "finale-nomug.png") == "finale-nomug.png" &&
             Frame(CaseIds.Case04, false, false, "finale-nomug.png") == "finale-nomug.png" &&
-            Frame(CaseIds.Case04, true, true) == "finale.png", "Wrong evidence frame or fallback.");
+            Late(true, true) == "finale.png", "Wrong evidence frame or fallback.");
     }
 
     private static void VerifyLabControls(RadioState state)
