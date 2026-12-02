@@ -39,7 +39,8 @@ internal static class GraderAcceptance
         var second = new StationCase("Fresh", "fallback");
         var env = Contract(first, second);
         await Check(runner, env, $"import os\nprint(os.environ.get('{key}', 'fallback'))", GradeOutcomeKind.Passed);
-        await Check(runner, env, "print('ridge')", GradeOutcomeKind.RequirementNotMet);
+        var envMismatch = await Check(runner, env, "print('ridge')", GradeOutcomeKind.RequirementNotMet);
+        Require(StationGrader.DisplayFailure(envMismatch).Verdict == "✗ Check: 1 of 2 states matched", envMismatch.ToString());
 
         var after = Contract(new("Function call", "12")
         {
@@ -60,6 +61,7 @@ internal static class GraderAcceptance
         await Check(runner, Contract(new("Malformed After", "") { After = "print(" }), "pass", GradeOutcomeKind.CheckerFailure);
 
         await VerifyTechniques(runner);
+        await VerifyMixedFailure(runner);
         await VerifyReadings(runner);
 
         var timeout = await Check(runner, Contract(new("Loop", "12")),
@@ -148,6 +150,37 @@ internal static class GraderAcceptance
             "print('12')", GradeOutcomeKind.Passed);
     }
 
+    private static async Task VerifyMixedFailure(RadioRunner runner)
+    {
+        var contract = CaseCurriculum.Lab(CaseIds.Extra02).Beats[0].Contract!;
+        const string source = """
+            verified = passengers = flagged = 0
+            while True:
+                status = input()
+                if status == "SEAL":
+                    break
+                count = int(input())
+                if status == "PUNCHED":
+                    if 2 <= count <= 3:
+                        verified += 1
+                        passengers += count
+                        continue
+                flagged += 1
+            print(f"VERIFIED={verified} PASSENGERS={passengers} FLAGGED={flagged}")
+            """;
+        var grade = await Check(runner, contract, source, GradeOutcomeKind.RequirementNotMet);
+        const string nudge = "Under Mixed batch of 4, expected VERIFIED=2 PASSENGERS=3 FLAGGED=2; received VERIFIED=1 PASSENGERS=2 FLAGGED=3. " +
+            "Under Single valid slip, expected VERIFIED=1 PASSENGERS=4 FLAGGED=0; received VERIFIED=0 PASSENGERS=0 FLAGGED=1.";
+        Require(grade.PlainEnglishNudge == nudge && grade.UnmetRequirement == nudge &&
+            grade.Readings.Count(r => r.Actual == r.Expected) == 2 && grade.Readings.All(r => !r.Passed), grade.ToString());
+
+        var (verdict, coaching) = StationGrader.DisplayFailure(grade);
+        Require(verdict == "✗ Check: output matched on 2 of 4 states" && coaching.Contains("run again.") &&
+            coaching.EndsWith("The graded requirement also applies: " + contract.StatedRequirement, StringComparison.Ordinal) &&
+            grade.Readings.All(r => !coaching.Contains(r.Expected) && !coaching.Contains(r.Actual)),
+            $"{verdict}\n{coaching}");
+    }
+
     private static async Task VerifyReadings(RadioRunner runner)
     {
         var console = Contract(new("Ridge", "  first  line\nsecond\n"));
@@ -196,9 +229,15 @@ internal static class GraderAcceptance
             "A     True  False    False          [DARK] PASS",
             "B     False True     True           [LIT]  PASS",
             "[OFFLINE LAMP LIT]"), relayTable);
-        await Check(runner, relay, "if False:\n    not relay_on\nprint(relay_on == False)", GradeOutcomeKind.RequirementNotMet);
+        var missingTechnique = await Check(runner, relay, "if False:\n    not relay_on\nprint(relay_on == False)", GradeOutcomeKind.RequirementNotMet);
+        Require(StationGrader.DisplayFailure(missingTechnique) ==
+            ("✗ Output text matched — stated requirement not met", missingTechnique.PlainEnglishNudge), missingTechnique.ToString());
         var deadRelay = await Check(runner, relay, "print(False)", GradeOutcomeKind.RequirementNotMet);
         Require(!deadRelay.PlainEnglishNudge.Contains("text matched"), deadRelay.ToString());
+        var relayFailure = StationGrader.DisplayFailure(deadRelay);
+        Require(relayFailure.Verdict == "✗ Check: 0 of 2 states matched" &&
+            relayFailure.Coaching.StartsWith("Read relay_on each time so the result changes with the station input.", StringComparison.Ordinal),
+            relayFailure.ToString());
     }
 
     private static GraderContract Contract(StationCase first, params StationCase[] others) =>
