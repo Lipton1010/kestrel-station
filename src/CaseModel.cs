@@ -87,3 +87,48 @@ internal static class CaseIds
         Extra02 => CarbonSeal, Extra03 => TimingSheet, Extra04 => WiringDossier, _ => ""
     };
 }
+
+/// <summary>Shared progress queries for gating labs, extra credit, notebook pages, Skill Map rows and the Station Log.</summary>
+internal static class CaseProgress
+{
+    public static bool Grandfathered(RadioState s, string caseId) => s.CaseLabsGrandfathered.Contains(caseId);
+
+    /// <summary>The case's story has reached its lab (the lab may be opened). Case 02 opens after Chapter 01's route closes.</summary>
+    public static bool LabReached(RadioState s, string caseId) => caseId switch
+    {
+        CaseIds.Case02 => s.RouteStep >= 3,
+        CaseIds.Case03 => s.RouteStep >= 3 && s.SeasonStep >= SeasonExercise.Loop,
+        CaseIds.Case04 => s.RouteStep >= 3 && s.SeasonStep >= SeasonExercise.Practice,
+        _ => false
+    };
+
+    public static bool LabPassed(RadioState s, string caseId) =>
+        CaseCurriculum.RequiredBeats(caseId) is { Length: > 0 } ids && ids.All(s.CompletedExercises.Contains);
+
+    /// <summary>Lab requirement satisfied for story progression (passed or grandfathered).</summary>
+    public static bool LabComplete(RadioState s, string caseId) => Grandfathered(s, caseId) || LabPassed(s, caseId);
+
+    /// <summary>Skill unlocked for notebook pages / Skill Map "Mastered": the player passed or was grandfathered past the lab.</summary>
+    public static bool ExtraUnlocked(RadioState s, string extraId) => extraId switch
+    {
+        CaseIds.Extra02 => LabReached(s, CaseIds.Case02) && LabComplete(s, CaseIds.Case02),
+        CaseIds.Extra03 => LabReached(s, CaseIds.Case03) && LabComplete(s, CaseIds.Case03),
+        CaseIds.Extra04 => LabReached(s, CaseIds.Case04) && LabComplete(s, CaseIds.Case04),
+        _ => false
+    };
+
+    public static bool HasItem(RadioState s, string itemId) =>
+        itemId == CaseIds.RelayMonitor ? s.RelayMonitorUnlocked : s.ExtraCreditItems.Contains(itemId);
+
+    public static int CompleteRecordCount(RadioState s) => CaseIds.CompleteRecordItems.Count(id => HasItem(s, id));
+
+    public static bool CompleteRecordEarned(RadioState s) => CompleteRecordCount(s) == CaseIds.CompleteRecordItems.Length;
+
+    /// <summary>Idempotent award; returns true only the first time.</summary>
+    public static bool AwardItem(RadioState s, string itemId)
+    {
+        if (itemId.Length == 0 || itemId == CaseIds.RelayMonitor || s.ExtraCreditItems.Contains(itemId)) return false;
+        s.ExtraCreditItems.Add(itemId);
+        return true;
+    }
+}

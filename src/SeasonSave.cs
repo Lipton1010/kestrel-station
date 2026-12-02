@@ -33,6 +33,24 @@ public sealed partial class RadioState
     public int SeasonReplays { get => _data.SeasonReplays; set => _data.SeasonReplays = value; }
     public string SeasonQuestions { get => _data.SeasonQuestions; set => _data.SeasonQuestions = value; }
     public string SeasonReading { get => _data.SeasonReading; set => _data.SeasonReading = value; }
+    internal List<string> ExtraCreditItems => _data.ExtraCreditItems;
+    internal List<string> CaseLabsGrandfathered => _data.CaseLabsGrandfathered;
+    internal Dictionary<string, string> CaseLabDrafts => _data.CaseLabDrafts;
+    internal string DossierFiling { get => _data.DossierFiling; set => _data.DossierFiling = value; }
+
+    /// <summary>One-time legacy migration: grandfather case labs where the save already did graded work in that case.</summary>
+    private void MigrateCaseLabs()
+    {
+        if (_data.CaseLabMigration != 0) return;
+        void Grandfather(string caseId, bool already)
+        {
+            if (already && !_data.CaseLabsGrandfathered.Contains(caseId)) _data.CaseLabsGrandfathered.Add(caseId);
+        }
+        Grandfather(CaseIds.Case02, SeasonStep > SeasonExercise.Register || SeasonRegister.Length != 0);
+        Grandfather(CaseIds.Case03, SeasonStep > SeasonExercise.Loop || SeasonLoopReceipt.Length != 0);
+        Grandfather(CaseIds.Case04, SeasonStep > SeasonExercise.Practice || SeasonFinaleChecks > 0);
+        _data.CaseLabMigration = 1;
+    }
     public bool SeasonCaseClosed => SeasonStep == 2 && SeasonAttribution.Length != 0;
     internal SeasonStory.Known SeasonKnown => SeasonStory.Known.Of(this);
 
@@ -118,5 +136,11 @@ public sealed partial class RadioState
         public int SeasonReplays { get; set; }
         public string SeasonQuestions { get; set; } = "";
         public string SeasonReading { get; set; } = "";
+        // Cases 02–04 rebuild (all default safely for legacy saves; SaveVersion unchanged).
+        public List<string> ExtraCreditItems { get; set; } = [];
+        public List<string> CaseLabsGrandfathered { get; set; } = [];
+        public Dictionary<string, string> CaseLabDrafts { get; set; } = [];
+        public int CaseLabMigration { get; set; }
+        public string DossierFiling { get; set; } = "";
     }
 }

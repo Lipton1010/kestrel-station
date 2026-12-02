@@ -266,6 +266,7 @@ public sealed partial class RadioState
                         if (ids.RemoveAll(id => id == "relay.drum") > 0 && !ids.Contains("relay.latch")) ids.Add("relay.latch");
                     data.RelayDrafts.Remove("relay.drum");
                     var state = new RadioState(path, data) { HasSave = true };
+                    state.MigrateCaseLabs();
                     var known = state.SeasonKnown;
                     state.SeasonEvidence = SeasonStory.UpgradeEvidence(state.SeasonEvidence, known);
                     state.SeasonEnding = SeasonStory.UpgradeEnding(state.SeasonEnding, known);
@@ -280,7 +281,7 @@ public sealed partial class RadioState
             catch (UnauthorizedAccessException) { }
             path = Path.Combine(directory, $"radio-save-recovery-{recovery}.json");
         }
-        return new RadioState(path, new SaveData { Version = SaveVersion });
+        return new RadioState(path, new SaveData { Version = SaveVersion, CaseLabMigration = 1 });
     }
 
     internal string SavePath => _path;
