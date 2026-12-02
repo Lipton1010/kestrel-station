@@ -112,6 +112,223 @@ internal static class SeasonAcceptance
         VerifyRound3Saves();
         VerifyRound4Saves();
         VerifyRound5Clarity();
+        VerifyCaseLabs();
+    }
+
+    private static void VerifyCaseLabs()
+    {
+        string? previous = Environment.GetEnvironmentVariable("KESTREL_SAVE_DIR");
+        string directory = Directory.CreateTempSubdirectory("kestrel-case-labs-").FullName;
+        try
+        {
+            Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", directory);
+            var fresh = RadioState.Load();
+            Require(!fresh.HasSave && fresh.CaseLabsGrandfathered.Count == 0, "New save skipped a lab.");
+            fresh.SeasonStep = 8;
+            fresh.Save();
+            Require(RadioState.Load().CaseLabsGrandfathered.Count == 0, "New saves must never be grandfathered on reload.");
+            string path = fresh.SavePath;
+            RadioState Legacy(int step, bool started)
+            {
+                File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new {
+                    Version = 1, Stage = 3, Route = "archive", RouteStep = 3, SeasonStep = step,
+                    SeasonRegister = step == 0 && started ? "V4" : "",
+                    SeasonLoopReceipt = step == 3 && started ? "retained receipt" : "",
+                    SeasonFinaleChecks = step == 6 && started ? 1 : 0,
+                    SeasonDraft = "# keep my draft", SeasonAttribution = "ada", CurrentStreak = 5, FirstTryStreak = 2
+                }));
+                return RadioState.Load();
+            }
+            foreach (var (step, count) in new[] { (0, 0), (3, 1), (6, 2), (8, 3) })
+            foreach (bool started in new[] { false, true })
+            {
+                var old = Legacy(step, started);
+                int expected = Math.Min(3, count + (started ? 1 : 0));
+                Require(old.CaseLabsGrandfathered.SequenceEqual(RadioState.Cases.Take(expected)) &&
+                    SeasonDesk.GateClosed(old) == (!started && step < 8), "Wrong legacy lab gate at step " + step);
+                old.Save();
+                var resumed = RadioState.Load();
+                Require(resumed.CaseLabsGrandfathered.SequenceEqual(old.CaseLabsGrandfathered) &&
+                    resumed.SeasonDraft == "# keep my draft" && resumed.SeasonStep == step && resumed.SeasonAttribution == "ada" &&
+                    resumed.CurrentStreak == 5 && resumed.FirstTryStreak == 2, "Migration changed a draft, streak, or deduction.");
+            }
+
+            var state = Legacy(0, false);
+            VerifyLabControls(state);
+            state = Legacy(0, false);
+            string[] map = SkillMapDialog.Rows(state);
+            Require(map.Contains(CaseIds.Skills[0] + " · Available") && map.Contains(CaseIds.Skills[3] + " · Upcoming") &&
+                !map.Any(s => s.Contains("extra credit", StringComparison.OrdinalIgnoreCase)), "Skill Map exposed a locked challenge.");
+            foreach (string id in CaseIds.CompleteRecordItems.Skip(1))
+            {
+                var item = CaseStory.Item(id);
+                Require(!new[] { item.Name, item.OfflineNudge, item.LogLine, item.Evidence }.Any(text =>
+                    state.StationLog.Contains(text, StringComparison.OrdinalIgnoreCase) || map.Any(row => row.Contains(text, StringComparison.OrdinalIgnoreCase))),
+                    "Unreached equipment leaked into a log or skill row.");
+            }
+            state.CompletedExercises.Add(CaseIds.Case04Beats[0]);
+            Require(!state.StationLog.Contains(CaseStory.BeatPayoff(CaseIds.Case04Beats[0])), "Unreached beat payoff leaked into log.");
+            foreach (string id in new[] { "c2.tally", "c2.compare", "c2.report" }) state.RecordExercisePass(id, true);
+            Require(SkillMapDialog.Rows(state).Contains(CaseIds.Skills[0] + " · Mastered"), "Skill row did not track its passed beats.");
+            state = Legacy(0, true);
+            Require(!SeasonDesk.GateClosed(state) && SkillMapDialog.Rows(state).Contains(CaseIds.Skills[2] + " · Mastered") &&
+                state.StationLog.Contains(CaseStory.Item(CaseIds.CarbonSeal).OfflineNudge), "Reached lab did not refresh the desk, skills, and items.");
+            LabBeat Beat(string id) => new(id, BeatKind.Code, "Fixture", "Report a reading.", "Print 2.",
+                new(id, "Fixture", "Print 2.", "Output one integer.", TaskContractKind.OutputOnly, [new("Bench", "2")]),
+                "# guided", "# medium", [], false, CaseIds.Skills[0]);
+            foreach (bool corrective in new[] { false, true })
+            {
+                state = Legacy(8, true);
+                var ids = CaseIds.Extra02Beats;
+                var spec = new CaseLabSpec(CaseIds.Extra02, "Bench", [Beat(ids[0])], true, CaseIds.CarbonSeal, Beat(ids[1]), Beat(ids[2]));
+                var main = spec.Beats[0];
+                Require(CaseLab.Starter(spec, main, "Guided") == "" && CaseLab.Starter(spec, spec.FreshCheck!, "Medium") == "" &&
+                    CaseLab.Starter(spec, spec.Corrective!, "Guided") == "# guided", "Independent check revealed a starter.");
+                if (corrective)
+                {
+                    state.RecordExerciseFailure(main.Id, GradeOutcomeKind.RequirementNotMet);
+                    CaseLab.RecordPass(state, spec, spec.Corrective!);
+                    Require(state.ExtraCreditItems.Count == 0, "Corrective drill alone awarded the item.");
+                }
+                var winner = corrective ? spec.FreshCheck! : main;
+                CaseLab.RecordPass(state, spec, winner);
+                int streak = state.CurrentStreak, first = state.FirstTryStreak;
+                state.RecordExerciseFailure(winner.Id, GradeOutcomeKind.PythonError);
+                CaseLab.RecordPass(state, spec, winner);
+                var item = CaseStory.Item(spec.ItemId);
+                Require(state.ExtraCreditItems.SequenceEqual([spec.ItemId]) && state.CurrentStreak == streak && state.FirstTryStreak == first &&
+                    state.StationLog.Contains(item.LogLine) && state.StationLog.Contains(CaseStory.BeatPayoff(winner.Id)) &&
+                    state.CaseCards().Contains(item.Evidence) && state.OpeningEvidence.Contains(item.Evidence), "Award, payoff, or replay regression.");
+            }
+            string filing = CaseStory.StandardFilings(state.SeasonKnown)[0].Id;
+            Require(!state.TryFileDossier(filing), "Dossier filed before playing an ending.");
+            state.SeasonPlayedToEnding = true;
+            Require(!state.TryFileDossier(RadioState.CompleteFiling) && state.TryFileDossier(filing), "Standard filing gates are wrong.");
+            string standard = state.SeasonEvidence;
+            Require(!state.TryFileDossier(filing) && state.SeasonEvidence == standard, "A standard filing was duplicated.");
+            foreach (var f in CaseStory.StandardFilings(state.SeasonKnown))
+                Require(!state.TryFileDossier(f.Id), "Standard filing replaced another filing.");
+            state.UnlockRelayMonitor("independent");
+            CaseProgress.AwardItem(state, CaseIds.TimingSheet);
+            CaseProgress.AwardItem(state, CaseIds.WiringDossier);
+            Require(state.TryFileDossier(RadioState.CompleteFiling) && state.SeasonEvidence.Contains(standard) &&
+                state.StationLog.Contains(CaseStory.CompleteRecord(state.SeasonKnown).Ending) && !state.TryFileDossier(filing) &&
+                !state.TryFileDossier(RadioState.CompleteFiling), "Dossier amendment lost or duplicated a filing.");
+            state.Save();
+            Require(RadioState.Load().DossierFiling == RadioState.CompleteFiling, "Filed dossier was lost on reload.");
+            VerifyCaseAssets();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("KESTREL_SAVE_DIR", previous);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    private static void VerifyCaseAssets()
+    {
+        foreach (var (id, cue) in new[] { (CaseIds.Case02, "music-records.wav"), (CaseIds.Case03, "music-shutdown.wav"), (CaseIds.Case04, "music-finale.wav") })
+            Require(RadioAudio.SelectMusic(id, _ => true) == cue && RadioAudio.SelectMusic(CaseIds.ExtraFor(id), _ => true) == cue &&
+                RadioAudio.SelectMusic(id, _ => false) == "music.wav", "Wrong case music or fallback.");
+        Require(RadioAudio.SelectMusic(null, _ => true) == "music.wav", "Chapter 01 music changed.");
+        string Frame(string id, bool earned, bool complete, params string[] files) =>
+            SeasonArt.SelectFrame(id, true, "finale-nomug.png", earned, complete, files.Contains);
+        Require(Frame(CaseIds.Case02, true, false) == "records-tape.png" &&
+            Frame(CaseIds.Case02, true, false, "records-audit.png") == "records-audit.png" &&
+            Frame(CaseIds.Case03, true, false, "shutdown-correlator.png") == "shutdown-correlator.png" &&
+            Frame(CaseIds.Case03, true, false) == "shutdown.png" &&
+            Frame(CaseIds.Case04, true, true, "finale-complete.png", "ridge-dossier.png") == "finale-complete.png" &&
+            Frame(CaseIds.Case04, true, true, "ridge-dossier.png") == "ridge-dossier.png" &&
+            Frame(CaseIds.Case04, false, false, "ridge-relay.png") == "ridge-relay.png" &&
+            Frame(CaseIds.Case04, false, false, "finale-nomug.png") == "finale-nomug.png" &&
+            Frame(CaseIds.Case04, true, true) == "finale.png", "Wrong evidence frame or fallback.");
+    }
+
+    private static void VerifyLabControls(RadioState state)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var contract = new GraderContract("c2.tally", "Bench test", "Count the marks.", "Print 2.",
+                    TaskContractKind.OutputOnly, [new("A", "2")]);
+                var code = new LabBeat(contract.ExerciseId, BeatKind.Code, contract.Title, "A paper test slip.", contract.StatedGoal,
+                    contract, "# Count", "", [], false, "");
+                var choice = code with { Id = "c2.compare", Kind = BeatKind.Choice, Contract = null,
+                    Choices = [new("One", false, "Two marks are visible."), new("Two", true, "Both marks count.")] };
+                var recap = code with { Id = "c2.recap", Kind = BeatKind.Recap, Contract = null };
+                using var form = new CaseLab(state, new(CaseIds.Case02, "Test bench", [choice, code, recap], false), _ => { })
+                { StartPosition = FormStartPosition.Manual, Location = new Point(-30000, 0), ShowInTaskbar = false, Size = new Size(1280, 720) };
+                static IEnumerable<Control> Children(Control parent) => parent.Controls.Cast<Control>()
+                    .SelectMany(c => Children(c).Prepend(c));
+                Button Button(string text) => Children(form).OfType<Button>().Single(b => b.Text == text);
+                form.Shown += async (_, _) =>
+                {
+                    try
+                    {
+                        Button("Begin lab").PerformClick();
+                        Button("One").Focus();
+                        Require(!Button("Continue").Enabled && !state.CompletedExercises.Contains(choice.Id), "Focus submitted a choice.");
+                        Button("One").PerformClick();
+                        Button("✗ One").PerformClick();
+                        Button("Two").PerformClick();
+                        Button("✓ Two").PerformClick();
+                        Require(Button("✓ Two").Enabled && !Button("✗ One").Enabled && Button("Continue").Focused, "Choice feedback or focus failed.");
+                        Button("Continue").PerformClick();
+                        var draft = Children(form).OfType<TextBox>().Single(c => c.AccessibleName == "Python draft");
+                        draft.Text = "print(2)";
+                        Button("Run & Check").PerformClick();
+                        await WaitFor(() => !draft.ReadOnly);
+                        Require(Button("Continue").Enabled && state.CompletedExercises.Contains(code.Id), "A successful run did not enable Continue.");
+                        Button("Continue").PerformClick();
+                        Require(Button("Return to station desk").Visible, "Successful run did not lead to the recap.");
+                        using var desk = new SeasonDesk(state, _ => { }, launchLab: (_, id) =>
+                        {
+                            if (id == CaseIds.Case02) state.CaseLabsGrandfathered.Add(id);
+                            else CaseProgress.AwardItem(state, CaseIds.CarbonSeal);
+                        }) { StartPosition = FormStartPosition.Manual, Location = form.Location, ShowInTaskbar = false, Size = form.Size };
+                        desk.Show(form);
+                        await Task.Yield();
+                        var controls = Children(desk).ToArray();
+                        Button DeskButton(string text) => controls.OfType<Button>().Single(b => b.Text == text);
+                        var run = DeskButton("Run");
+                        Require(!run.Enabled && !run.Visible, "The register could run behind its lab gate.");
+                        DeskButton("Open Case 02 Lab").PerformClick();
+                        Require(run.Enabled && run.Visible, "Returning from the lab did not open the register.");
+                        var seasonDraft = controls.OfType<TextBox>().Single(b => b.AccessibleName == "Season Python editor");
+                        controls.OfType<ComboBox>().Single(b => b.AccessibleName == "Season input").Text = "V4";
+                        seasonDraft.Text = "raise ValueError('test slip')";
+                        run.PerformClick();
+                        await WaitFor(() => run.Enabled);
+                        DeskButton("Show Python traceback").PerformClick();
+                        var trace = controls.OfType<TextBox>().Single(b => b.AccessibleName == "Python traceback");
+                        var status = controls.OfType<TextBox>().Single(b => b.AccessibleName == "Season run status");
+                        string error = status.Text, savedTrace = trace.Text;
+                        DeskButton("Extra credit").PerformClick();
+                        Require(error.Length != 0 && trace.Visible && savedTrace.Contains("ValueError") && trace.Text == savedTrace &&
+                            status.Text == error && seasonDraft.Text == "raise ValueError('test slip')" &&
+                            DeskButton("Extra credit · Earned").Visible, "A side lab cleared the live desk failure, traceback or draft.");
+                        desk.Close();
+                    }
+                    catch (Exception e) { failure = e; }
+                    finally { form.Close(); }
+                };
+                Application.Run(form);
+            }
+            catch (Exception e) { failure = e; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) throw new InvalidOperationException("Case lab interaction failed.", failure);
+    }
+
+    private static async Task WaitFor(Func<bool> predicate)
+    {
+        var timeout = System.Diagnostics.Stopwatch.StartNew();
+        while (!predicate() && timeout.Elapsed < TimeSpan.FromSeconds(20)) await Task.Delay(25);
+        Require(predicate(), "Timed out waiting for the lab grader.");
     }
 
     private static readonly (string Route, bool First)[] Combos = [("operator", true), ("operator", false), ("archive", true), ("archive", false)];

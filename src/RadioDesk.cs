@@ -92,25 +92,10 @@ public class RadioDesk : Form
 
         ConfigureButton(lab, "Relay lab");
         ConfigureButton(map, "Skill map");
-        string MonitorStatus() => state.RelayMonitorUnlocked ? "✓ Relay Monitor Online" : "Relay Monitor · Offline — Open Relay Diagnostics";
-        ConfigureButton(monitor, MonitorStatus());
-        void OpenLab()
-        {
-            if (running || state.Stage < 1) return;
-            using var desk = new RelayDesk(state, () => OpenNotebook(null, true)) { Bounds = Bounds, StartPosition = FormStartPosition.Manual,
-                FormBorderStyle = FormBorderStyle };
-            desk.ShowDialog(this);
-            monitor.Text = MonitorStatus();
-            RefreshScene();
-        }
-        lab.Click += (_, _) => OpenLab();
-        monitor.Click += (_, _) => OpenLab();
-        map.Click += (_, _) =>
-        {
-            using var skills = new SkillMapDialog(state);
-            if (skills.ShowDialog(this) == DialogResult.Yes) OpenLab();
-            else if (skills.DialogResult == DialogResult.OK) OpenNotebook(null, true);
-        };
+        ConfigureButton(monitor, "Relay Monitor");
+        lab.Click += (_, _) => OpenRelay(this);
+        monitor.Click += (_, _) => OpenRelay(this);
+        map.Click += (_, _) => OpenSkills(this);
         utility.Controls.AddRange([lab, map, logToggle, notebookButton, windowToggle, save]);
         var navigationHint = FieldTheme.CreateNavigationHint(scene, utility);
         FieldTheme.DescribeControl(navigationHint, notebookButton, "Read your evidence and Python lessons.");
@@ -358,7 +343,7 @@ public class RadioDesk : Form
         ConfigureButton(closeLog, "Close station log");
         Add(log, Heading("STATION RECORD"));
         Add(log, closeLog);
-        var sections = Enumerable.Range(0, 4).Select(_ =>
+        var sections = Enumerable.Range(0, 4).Select(i =>
         {
             var title = Heading("");
             var body = new Label { UseMnemonic = false };
@@ -366,20 +351,33 @@ public class RadioDesk : Form
             Add(log, title);
             Add(log, body);
             Wrap(log, title, body);
-            return (title, body);
+            var placeholder = new Label { UseMnemonic = false };
+            if (i == 1)
+            {
+                ConfigureLabel(placeholder, muted);
+                Add(log, placeholder);
+                Wrap(log, placeholder);
+            }
+            else placeholder.Dispose();
+            return (title, body, placeholder);
         }).ToArray();
         void ToggleLog()
         {
             drawer.Visible = !drawer.Visible;
             if (drawer.Visible)
             {
-                var records = state.StationLog.Split("\r\n\r\n", 4, StringSplitOptions.TrimEntries);
+                var records = state.StationSections();
                 for (int i = 0; i < records.Length; i++)
                 {
-                    var lines = records[i].Split("\r\n", 2);
-                    sections[i].title.Text = lines[0];
-                    string body = lines.ElementAtOrDefault(1) ?? "";
-                    if (i == 1) body = body.Replace(": Online", ": ✓ Online").Replace(": Offline", ": ○ Offline");
+                    var (title, body) = records[i];
+                    sections[i].title.Text = title;
+                    if (i == 1)
+                    {
+                        var lines = body.Split("\r\n");
+                        sections[i].placeholder.Text = string.Join("\r\n", lines.Where(s => s == RadioState.OfflineSlot));
+                        sections[i].placeholder.Visible = sections[i].placeholder.Text.Length != 0;
+                        body = string.Join("\r\n", lines.Where(s => s != RadioState.OfflineSlot));
+                    }
                     sections[i].body.Text = body.Length > 0 ? body : i == 0 ? "No inspections recorded yet." : "No clues recorded yet.";
                     sections[i].body.ForeColor = body.Length == 0 ? muted : ink;
                 }
@@ -546,6 +544,7 @@ public class RadioDesk : Form
 
     private void RefreshScene()
     {
+        monitor.Text = state.RelayMonitorUnlocked ? "✓ Relay Monitor Online" : "Relay Monitor · Offline — Open Relay Diagnostics";
         monitorLine.Visible = state.Stage >= 1 && state.RelayMonitorUnlocked;
         monitorHeading.Visible = monitor.Visible = lab.Visible = state.Stage >= 1;
         scene.Image = scenes[state.Route == "operator" ? 2 : state.Route == "archive" ? 3 : state.Stage >= 1 ? 1 : 0];
@@ -960,7 +959,52 @@ public class RadioDesk : Form
         return (frame.Success ? $"Line {frame.Groups[1].Value} · " : "") + exception.Groups[1].Value + ": " + message + (message.EndsWith('?') ? " " : ". ") + fix;
     }
 
-    private void OpenNotebook(SeasonDesk? owner, bool booleanLesson = false)
+    private void OpenSkills(Form owner)
+    {
+        if (running) return;
+        using var map = new SkillMapDialog(state, source: owner);
+        switch (map.ShowDialog(owner))
+        {
+            case DialogResult.Yes: OpenRelay(owner); break;
+            case DialogResult.OK: OpenNotebook(null, true, owner); break;
+            case DialogResult.Retry: OpenCaseLab(owner, map.SelectedLab); break;
+        }
+    }
+
+    private string? OwnerCase(Form owner) => owner switch
+    {
+        CaseLab lab => lab.LabId,
+        SeasonDesk => CaseIds.CaseOf(state.SeasonStep),
+        _ => null
+    };
+
+    internal void OpenCaseLab(Form owner, string id)
+    {
+        if (running || !(CaseProgress.LabReached(state, id) || CaseProgress.ExtraUnlocked(state, id))) return;
+        using var lab = new CaseLab(state, CaseCurriculum.Lab(id), OpenSkills);
+        ShowLab(owner, lab, id);
+    }
+
+    private void OpenRelay(Form owner)
+    {
+        if (running || state.Stage < 1) return;
+        using var lab = new RelayDesk(state, () => OpenNotebook(null, true, ActiveForm ?? owner));
+        ShowLab(owner, lab, null);
+    }
+
+    private void ShowLab(Form owner, Form lab, string? id)
+    {
+        lab.StartPosition = FormStartPosition.Manual;
+        lab.FormBorderStyle = owner.FormBorderStyle;
+        lab.Bounds = owner.Bounds;
+        audio.SetCase(id);
+        try { lab.ShowDialog(owner); }
+        finally { audio.SetCase(OwnerCase(owner)); }
+        monitor.Text = state.RelayMonitorUnlocked ? "✓ Relay Monitor Online" : "Relay Monitor · Offline — Open Relay Diagnostics";
+        monitorLine.Visible = state.RelayMonitorUnlocked;
+    }
+
+    private void OpenNotebook(SeasonDesk? owner, bool booleanLesson = false, Form? modalOwner = null)
     {
         if (owner is { IsDisposed: true }) return;
         if (owner?.OwnedForms.OfType<FieldNotebook>().FirstOrDefault() is { } open)
@@ -980,7 +1024,7 @@ public class RadioDesk : Form
         if (booleanLesson) notebook.ShowBooleanLesson();
         if (owner == null)
         {
-            using (notebook) notebook.ShowDialog(this);
+            using (notebook) notebook.ShowDialog(modalOwner ?? this);
             return;
         }
 
@@ -996,11 +1040,15 @@ public class RadioDesk : Form
         if (state.RouteStep != 3) return;
 
         InvalidateTutor();
-        using var season = new SeasonDesk(state, desk => BeginInvoke(() => OpenNotebook(desk)), audio.Discovery);
+        using var season = new SeasonDesk(state, desk => BeginInvoke(() => OpenNotebook(desk)), audio.Discovery, OpenCaseLab, OpenSkills);
+        void Music() => audio.SetCase(CaseIds.CaseOf(state.SeasonStep));
+        season.CaseChanged += Music;
         season.StartPosition = FormStartPosition.Manual;
         season.FormBorderStyle = FormBorderStyle;
         season.Bounds = Bounds;
-        season.ShowDialog(this);
+        Music();
+        try { season.ShowDialog(this); }
+        finally { audio.SetCase(null); }
         RefreshScene();
     }
 
