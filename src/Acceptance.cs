@@ -47,6 +47,7 @@ internal static class Acceptance
             && flood.Output.Length < 70_000 && flood.Error.Length < 70_000, "Output limits failed while draining Python pipes.");
 
         await VerifyRelayAsync(runner).ConfigureAwait(false);
+        await GraderAcceptance.RunAsync(runner).ConfigureAwait(false);
         VerifyRelayInterface();
         await VerifyStoryAsync(runner).ConfigureAwait(false);
         await VerifyDirectorAsync().ConfigureAwait(false);

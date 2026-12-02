@@ -274,21 +274,8 @@ internal sealed class RelayDesk : Form
         var clue = Caption(RadioState.RelayClue);
         void Readout()
         {
-            var lines = new List<string> { "STATE INPUT EXPECTED RECEIVED       LAMP   RESULT" };
-            for (int i = 0; i < c.Cases.Length; i++)
-            {
-                var test = c.Cases[i];
-                var row = last?.Readings.ElementAtOrDefault(i);
-                string actual = row == null ? "--" : row.Actual.Length == 0 ? "-- (no output)" :
-                    System.Text.RegularExpressions.Regex.Replace(row.Actual, @"[^ -~]", "?");
-                if (actual.Length > 14) actual = actual[..11] + "...";
-                bool lit = passed && i == 1;
-                string result = row == null ? "Awaiting test" : row.Passed ? "PASS" : "CHECK";
-                lines.Add($"{(char)('A' + i),-5} {test.Input,-5} {test.Expected,-8} {actual,-14} {(lit ? "[LIT]" : "[DARK]"),-6} {result}");
-            }
-            if (passed && c == Relay) lines.Add("[OFFLINE LAMP LIT]");
             clue.Visible = passed && beat == 3;
-            readout.Text = string.Join(Environment.NewLine, lines);
+            readout.Text = StationGrader.Readout(c, last, passed, c == Relay);
         }
         Readout();
         left.Controls.Add(readout);
