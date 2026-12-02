@@ -5,15 +5,47 @@ namespace Kestrel;
 
 internal enum TaskContractKind { OutputOnly, RequiresTechnique, RequiresType, RequiresTechniqueAndType }
 public enum GradeOutcomeKind { None, Passed, PythonError, RequirementNotMet, CheckerFailure }
-internal sealed record StationCase(string Label, string Expected, bool? Input = null);
+// v2 (Cases 02–04): optional init-only fields extend the r13 contract without changing existing call sites.
+internal sealed record StationCase(string Label, string Expected, bool? Input = null)
+{
+    /// <summary>Lines supplied to input(), in order. Empty = stdin closed (input() raises EOFError, learner-facing).</summary>
+    public string[] Stdin { get; init; } = [];
+    /// <summary>Variable name → Python literal source (e.g. "12", "'62'", "[1, 2]"). Pre-seeded and replaces any top-level Assign/AnnAssign of that name.</summary>
+    public IReadOnlyDictionary<string, string> Inject { get; init; } = new Dictionary<string, string>();
+    /// <summary>Environment variables visible to the learner's script (os.environ) for this case only.</summary>
+    public IReadOnlyDictionary<string, string> Env { get; init; } = new Dictionary<string, string>();
+    /// <summary>Python run after the learner's script in the same scope (e.g. "print(match_slips(['62'], ['62']))").
+    /// When non-empty, ONLY stdout produced by After is compared with Expected.</summary>
+    public string After { get; init; } = "";
+}
 internal sealed record GraderContract(string ExerciseId, string Title, string StatedGoal, string StatedRequirement,
     TaskContractKind Kind, StationCase[] Cases, bool RequireNotOperator = false, string RequireVariableName = "", bool RequireBoolType = false)
 {
+    /// <summary>AST technique tokens required (see <see cref="Technique"/>). Each must be restated in StatedRequirement.</summary>
+    public string[] Techniques { get; init; } = [];
+    /// <summary>Python type name every single-argument print must produce (e.g. "bool", "int"); "" = no type requirement.
+    /// RequireBoolType == true is equivalent to "bool".</summary>
+    public string RequireType { get; init; } = "";
+
     internal static GraderContract Relay(string id, string title, string goal, string name) => new(id, title, goal,
         $"Use not with {name} and print the resulting Boolean (bool). Tested automatically under both {name} = True and {name} = False.",
         TaskContractKind.RequiresTechniqueAndType, [new($"{name} = True", "False", true), new($"{name} = False", "True", false)], true, name, true);
 }
-internal sealed record StateReading(string Label, string Expected, string Actual, bool Passed);
+internal sealed record StateReading(string Label, string Expected, string Actual, bool Passed)
+{
+    /// <summary>Python type name of the printed value when it differs from the required type (r13 Note B), else "".</summary>
+    public string ActualType { get; init; } = "";
+}
+
+/// <summary>AST technique tokens for GraderContract.Techniques (implemented by the grader harness).</summary>
+internal static class Technique
+{
+    public const string IntCall = "int-call", StrCall = "str-call", Comparison = "comparison", And = "and", Or = "or", Not = "not",
+        IfElifElse = "if-elif-else", FString = "fstring", While = "while", For = "for", ListIndex = "list-index", Slice = "slice",
+        Append = "append", DefReturn = "def-return", TupleUnpack = "tuple-unpack", Dict = "dict", DictGet = "dict-get", Set = "set",
+        Split = "split", Strip = "strip", ListComp = "listcomp", ExceptValueError = "except:ValueError", ExceptKeyError = "except:KeyError",
+        NoBareExcept = "no-bare-except", ImportJson = "import:json", ImportOs = "import:os", ClassInit = "class-init", Method = "method";
+}
 internal sealed record GradeOutcome(GradeOutcomeKind Kind, string PlainEnglishNudge, List<StateReading> Readings,
     string ErrorType = "", string ErrorMessage = "", int? LearnerLine = null, string Traceback = "",
     string ActualOutput = "", string ExpectedSummary = "", string UnmetRequirement = "")
@@ -46,6 +78,12 @@ internal static class StationGrader
         return ($"✗ Check: {grade.Readings.Count(r => r.Passed)} of {grade.Readings.Count} states matched",
             start < 0 ? grade.PlainEnglishNudge : grade.PlainEnglishNudge[start..]);
     }
+    /// <summary>Pure-ASCII aligned readout table (STATE | EXPECTED | RECEIVED | RESULT) for any contract; grade == null renders
+    /// "Awaiting test" rows. RECEIVED shows "-- (no output)" for empty stdout and a type tag such as "False" (str) on type mismatch.
+    /// Unicode glyphs may appear only after the final column. Implemented by the grader track (Sol).</summary>
+    internal static string Readout(GraderContract contract, GradeOutcome? grade) =>
+        string.Join("\n", contract.Cases.Select((c, i) => $"{c.Label} | {c.Expected} | " +
+            (grade == null || i >= grade.Readings.Count ? "Awaiting test" : grade.Readings[i].Actual)));
     internal static bool InjectFailureForTest { get; set; }
     internal const string Incomplete = "The check did not complete — your draft is preserved. Try running again.";
     internal static string CaseHint(string name) => $"Python is case-sensitive. The built-in Boolean values are True and False. Lowercase '{name}' is read as a variable name, and no variable by that name exists here.";
