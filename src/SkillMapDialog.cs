@@ -32,8 +32,6 @@ internal sealed class SkillMapDialog : Form
         "Two-Line Order · " + (s.Stage >= 3 ? "Mastered" : s.Stage >= 1 ? "Available" : "Upcoming"),
         "Variables & State · " + (s.RouteStep >= 2 ? "Mastered" : s.Stage >= 3 ? "Available" : "Upcoming"),
         "Booleans, Case Sensitivity & not · " + (s.Stage == 0 ? "Unlocks after first contact" : s.RelayMonitorUnlocked ? "Mastered" : "Available"),
-        "Input & Conditionals · " + (s.SeasonStep >= 3 ? "Mastered" : s.RouteStep >= 3 ? "Available" : "Upcoming"),
-        "Lists, Loops & Functions · " + (s.SeasonStep >= 5 ? "Mastered" : s.SeasonStep >= 3 ? "Available" : "Upcoming"),
         .. CaseRows(s)
     ];
     internal const string Legend = "Current = passes in a row · First-try = passed without a failed run or help";
@@ -94,6 +92,8 @@ internal sealed class SkillMapDialog : Form
         foreach (string id in RadioState.Cases)
             if (CaseProgress.ExtraUnlocked(state, CaseIds.ExtraFor(id)))
                 AddLab(CaseIds.ExtraFor(id), "Case " + id[^2..] + " extra credit");
+        // Focus lands on a launch button near the end of the list; always open showing the streak header and first rows.
+        Shown += (_, _) => list.AutoScrollPosition = Point.Empty;
         var notebook = RelayDesk.Button("Notebook · Boolean reference", () => DialogResult = DialogResult.OK);
         notebook.Enabled = state.Stage >= 1;
         if (!notebook.Enabled) notebook.AccessibleDescription = "Unlocks after first contact";
