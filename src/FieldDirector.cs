@@ -5,7 +5,8 @@ namespace Kestrel;
 internal sealed record DirectorContext(string SceneKey, int TurnVersion, string[] UnlockedEvidence,
     string SourceCode = "", string Output = "", string Error = "", string ChecksSummary = "", string[]? FailedChecks = null,
     string Prediction = "", int HelpTier = 1, int MasteryStreak = 0, bool QuietMode = false, int LessonLevel = 0,
-    GradeOutcomeKind OutcomeKind = GradeOutcomeKind.None, string FailureDetail = "", bool IsFirstFailure = false, string DifficultyMode = "Guided");
+    GradeOutcomeKind OutcomeKind = GradeOutcomeKind.None, string FailureDetail = "", bool IsFirstFailure = false,
+    string DifficultyMode = "Guided", string[]? UnlockedSkills = null);
 
 internal sealed record DirectorCard(string Id, string Text);
 
@@ -150,6 +151,157 @@ internal sealed class FieldDirector
         "Use Play it to walk through either path. Save My mystery as a .py file to run it in ordinary Python.",
         "Run a saved greenhouse story twice, choosing a different decision on the second run.");
 
+    // Cases 02–04 lab & extra-credit authored ladders (domain-neutral analogous examples in Tier 3).
+    private static readonly Ladder C2Tally = new("c2.tally",
+        "What type does input() return before conversion? What happens if you subtract two strings?",
+        "Convert both input() lines with int(), subtract the second integer from the first, and print the integer directly (without wrapping it in str()).",
+        "On a weather ledger:\nlogged = int(input())\nvoided = int(input())\nprint(logged - voided)");
+    private static readonly Ladder C2Compare = new("c2.compare",
+        "Do \"12\" and 12 have the same Python type when == compares them?",
+        "Compare the string \"12\" (str) against the integer 12 (int). Python checks type compatibility without converting text into numbers during ==.",
+        "In a weather console, \"8\" == 8 evaluates to False, while int(\"8\") == 8 evaluates to True.");
+    private static readonly Ladder C2Gate = new("c2.gate",
+        "Which two conditions should be grouped with parentheses before combining with and not?",
+        "Group (punched >= 1 or verified) inside parentheses, combine with and not sealed, and print the Boolean value itself.",
+        "On a storm shutter:\nready = (gusts >= 20 or manual_latch) and not locked\nprint(ready)");
+    private static readonly Ladder C2Sort = new("c2.sort",
+        "How do you make Python pick exactly one of three verdicts from top to bottom?",
+        "Read one line with input() and use if for \"PUNCHED\", elif for \"ISSUED\", and else for anything else.",
+        "On a library desk:\nmark = input()\nif mark == \"RETURNED\":\n    print(\"SHELVED\")\nelif mark == \"HELD\":\n    print(\"WAITING\")\nelse:\n    print(\"CHECK\")");
+    private static readonly Ladder C2Report = new("c2.report",
+        "How does an f-string insert variable values directly into a single template line?",
+        "Prefix the string with f and place {register}, {boarded}, and {unused} inside the exact template text.",
+        "On a gauge printout:\nprint(f\"GAUGE {code}: {ok} steady, {warn} alerts\")");
+    private static readonly Ladder C2Poll = new("c2.poll",
+        "Which line updates the loop variable before the next iteration, and what stops the loop?",
+        "Use a while loop that keeps reading input() until \"END\" arrives, incrementing a counter whenever a line equals \"PUNCHED\", then print the counter after the loop.",
+        "Polling weather beacons until \"STOP\":\ncount = 0\nping = input()\nwhile ping != \"STOP\":\n    if ping == \"CLEAR\":\n        count += 1\n    ping = input()\nprint(count)");
+    private static readonly Ladder C2Recap = new("c2.recap",
+        "Which Case 02 skill connects directly to the records-room checker?",
+        "Your lab skills are ready. Return to the desk to inspect the dispatch register and repair the ticket checker.",
+        "Carry int(), comparisons, if/elif/else, f-strings, and while loops forward to the next station desk.");
+
+    private static readonly Ladder C3Slips = new("c3.slips",
+        "How do you add one item to the end of a list, read its first item, and slice its last two items?",
+        "Call slips.append(extra), print slips[0] using indexing, and print slips[-2:] using a slice.",
+        "On a weather tray:\nbatches.append(new_id)\nprint(batches[0])\nprint(batches[-2:])");
+    private static readonly Ladder C3Filter = new("c3.filter",
+        "How do you test each entry inside a for loop while keeping its full text intact?",
+        "Loop over tray with for, check entry.startswith(\"PUNCHED\"), and print \"MATCH\" followed by the full entry.",
+        "Filtering storm alerts:\nfor note in notes:\n    if note.startswith(\"GALE\"):\n        print(\"ALERT\", note)");
+    private static readonly Ladder C3Match = new("c3.match",
+        "How do you count each shared slip once without double-counting duplicates, and send that number back to the caller?",
+        "Define def match_slips(dock_slips, boat_slips): and return the integer count of unique slips appearing in both lists.",
+        "Counting shared library barcodes:\ndef shared_books(desk, shelf):\n    seen = []\n    for code in desk:\n        if code in shelf and code not in seen:\n            seen.append(code)\n    return len(seen)");
+    private static readonly Ladder C3Scope = new("c3.scope",
+        "What does a function hand back if it calls print() instead of return, and where does a local variable live?",
+        "Without return, a function returns None even if it prints a number. Variables created inside a function stay local and raise NameError outside.",
+        "If def measure(): x = 5; print(x) runs, result = measure() stores None and x does not exist outside measure.");
+    private static readonly Ladder C3Tally = new("c3.tally",
+        "How can a for loop unpack both parts of each (number, side) tuple and count valid entries in a dictionary?",
+        "Unpack for number, side in stamps:, skip entries where side == \"void\", increment a dictionary count per number, and print counts.get(target, 0).",
+        "Counting sensor pings:\ntally = {}\nfor sensor, state in pings:\n    if state != \"off\":\n        tally[sensor] = tally.get(sensor, 0) + 1\nprint(tally.get(query, 0))");
+    private static readonly Ladder C3Sets = new("c3.sets",
+        "Which set operation keeps only items present in both logs, and how do you print a set in deterministic order?",
+        "Convert dock_log and boat_log with set(), intersect them with & or .intersection(), and print sorted(...) of the result.",
+        "Overlapping storm gauges:\ncommon = set(north_ids) & set(south_ids)\nprint(sorted(common))");
+    private static readonly Ladder C3Parse = new("c3.parse",
+        "How can .split(), .strip(), and a list comprehension clean spaces and drop blank pieces in one pass?",
+        "Split raw_log on \",\", strip each piece with .strip(), and filter out empty strings inside a list comprehension, then print the list.",
+        "Cleaning weather timestamps:\ntimes = [part.strip() for part in raw_line.split(\",\") if part.strip()]\nprint(times)");
+    private static readonly Ladder C3Recap = new("c3.recap",
+        "How do lists, loops, functions, dicts, and sets prepare you for the shutdown investigation?",
+        "Your Case 03 lab is complete. Return to the desk to inspect the ferry trays and pair the boarding slips.",
+        "Use loops to preserve full rows and functions with return to test fresh trays reliably.");
+
+    private static readonly Ladder C4Salvage = new("c4.salvage",
+        "Which specific exception does int() raise on damaged text, and why should you wrap only the risky conversion?",
+        "Loop over lines, put int(item) inside try:, catch except ValueError: to skip bad text (never bare except:), and print the total.",
+        "Summing noisy gauge readings:\ntotal = 0\nfor raw in samples:\n    try:\n        total += int(raw)\n    except ValueError:\n        continue\nprint(total)");
+    private static readonly Ladder C4Keys = new("c4.keys",
+        "Which exception does record[field] raise when field is missing?",
+        "Put print(record[field]) inside try: and handle except KeyError: by printing \"MISSING\" (avoid bare except: or except Exception:).",
+        "Reading an optional weather header:\ntry:\n    print(header[key])\nexcept KeyError:\n    print(\"MISSING\")");
+    private static readonly Ladder C4Catch = new("c4.catch",
+        "What happens to a misspelled variable name inside a try block when the handler is a bare except:?",
+        "A bare except: catches NameError along with data errors, hiding the typo behind a fake fallback value instead of alerting you.",
+        "Catching only ValueError lets a misspelled variable raise NameError immediately so you spot the bug.");
+    private static readonly Ladder C4Packet = new("c4.packet",
+        "Which standard-library function turns a JSON string into a Python dictionary?",
+        "Import json, decode raw_packet with json.loads(raw_packet), check whether data[\"status\"] == 200, and print the matching OK or ERR line.",
+        "Decoding a weather packet:\nimport json\npkg = json.loads(raw)\nif pkg[\"status\"] == 200:\n    print(f\"OK {pkg['site']}: {pkg['state']}\")\nelse:\n    print(f\"ERR {pkg['status']}: {pkg['site']}\")");
+    private static readonly Ladder C4Record = new("c4.record",
+        "How does __init__ store attributes on self so a method like summary(self) can read them later?",
+        "Define class SignalRecord with __init__(self, channel, timestamp, verified) storing self.channel, self.timestamp, and self.verified, and return the formatted string from summary(self).",
+        "A weather sample class:\nclass WindSample:\n    def __init__(self, site, knots, ok):\n        self.site = site\n        self.knots = knots\n        self.ok = ok\n    def label(self):\n        tag = \"OK\" if self.ok else \"CHECK\"\n        return f\"{self.site}@{self.knots} [{tag}]\"");
+    private static readonly Ladder C4Request = new("c4.request",
+        "How do you read KESTREL_TOKEN safely when it might be absent, and how do params/headers map to 200, 401, and 404?",
+        "Import os, read os.environ.get(\"KESTREL_TOKEN\", \"\"), build request (params/headers) and response (status/body) dicts, and print status and body.",
+        "Offline sensor query:\nimport os\nkey = os.environ.get(\"SENSOR_KEY\", \"\")\nreq = {\"params\": {\"site\": site}, \"headers\": {\"X-Key\": key}}\nres = {\"status\": 401, \"body\": \"UNAUTHORIZED\"} if not key else {\"status\": 200, \"body\": site}\nprint(res[\"status\"], res[\"body\"])");
+    private static readonly Ladder C4Dossier = new("c4.dossier",
+        "How can you parse each JSON line into a DossierEntry while skipping malformed JSON, missing keys, and bad integers safely?",
+        "Import json, define DossierEntry with __init__ and line(), loop over raw_records with try / except (json.JSONDecodeError, ValueError, KeyError):, print each valid line(), then VALID=<n> SKIPPED=<m>.",
+        "Parsing weather JSON entries into a class:\nimport json\nclass Sample:\n    def __init__(self, site, mm):\n        self.site = site\n        self.mm = mm\n    def text(self):\n        return f\"{self.site}:{self.mm}\"");
+    private static readonly Ladder C4Recap = new("c4.recap",
+        "How do exceptions, modules, and classes help when writing standalone Python scripts?",
+        "Your Case 04 lab is complete. Return to the desk to test your checker and build your standalone mystery.",
+        "Combine safe parsing, clean functions or classes, and clear output in any Python script outside the station.");
+
+    private static readonly Ladder Ec2Audit = new("ec2.audit",
+        "Which line acts as the sentinel before reading the count line, and which three checks qualify a slip as verified?",
+        "Loop while status != \"SEAL\": read count = int(input()), verify status == \"PUNCHED\" and count >= 1 and count <= 4, track verified/passengers/flagged, and print the formatted summary.",
+        "Auditing paired gauge lines until \"END\":\nline = input()\nwhile line != \"END\":\n    val = int(input())\n    line = input()");
+    private static readonly Ladder Ec2Drill = new("ec2.drill",
+        "What stops the while loop, and what range check includes both 1 and 4?",
+        "Read lines until \"DONE\", convert each with int(), count values where n >= 1 and n <= 4, and print the count.",
+        "Counting readings from 10 to 20 until \"QUIT\":\nline = input()\nwhile line != \"QUIT\":\n    v = int(line)\n    if v >= 10 and v <= 20:\n        hits += 1\n    line = input()");
+    private static readonly Ladder Ec2Fresh = new("ec2.fresh",
+        "What sentinel ends the carton batch, and which seal and slip range pass audit?",
+        "Loop while seal != \"STOP\": read slips = int(input()), pass when seal == \"INTACT\" and slips >= 2 and slips <= 10, track passed/slips/held, and print PASSED=<p> SLIPS=<s> HELD=<h>.",
+        "Check the sentinel before reading the second line of each pair so the loop never calls input() past \"STOP\".");
+    private static readonly Ladder Ec3Correlate = new("ec3.correlate",
+        "How can one helper parse both logs into dicts before sets find shared and copper-only timestamps?",
+        "Split each string on \",\", strip blanks, split each entry on \"=\" into dicts, use set intersection and set difference, and return sorted tuple lists under \"shared\" and \"copper_only\".",
+        "Correlating two weather logs:\nboth = sorted(set(log_a) & set(log_b))\nonly_a = sorted(set(log_a) - set(log_b))");
+    private static readonly Ladder Ec3Drill = new("ec3.drill",
+        "How do you skip empty comma-separated fragments and clean spaces on both sides of \"=\"?",
+        "Split raw on \",\", strip each part, skip empty strings, split on \"=\" into key and value, strip both, and store in a dict.",
+        "Parsing \"SITE=STATE\" pairs:\nfor part in text.split(\",\"):\n    part = part.strip()\n    if part:\n        k, v = part.split(\"=\", 1)\n        table[k.strip()] = v.strip()");
+    private static readonly Ladder Ec3Fresh = new("ec3.fresh",
+        "Which delimiter separates manifest entries here, and what two keys must the returned dict contain?",
+        "Split each manifest on \";\", strip blanks, split each entry on \"=\" into dicts, use sets for overlap and dock-only slips, and return \"confirmed\" and \"dock_only\" sorted tuple lists.",
+        "Parse semicolon-separated pairs into two dicts, then compute sorted(set(a) & set(b)) and sorted(set(a) - set(b)).");
+    private static readonly Ladder Ec4Diagnostic = new("ec4.diagnostic",
+        "Which three fields must each JSON line supply, and which specific exceptions catch malformed or incomplete lines?",
+        "In CircuitDiagnostic.ingest, loop over raw_lines using json.loads(), int(data[\"voltage\"]), and data[\"patched\"] inside try / except (json.JSONDecodeError, ValueError, KeyError, TypeError):. In report(), sort circuit names and append the totals line.",
+        "Store parsed records in a dict keyed by name inside self, count skipped rows on self, and join sorted formatted lines in the report method.");
+    private static readonly Ladder Ec4Drill = new("ec4.drill",
+        "Which attributes should LineArchive.__init__ create, and what should add_json do on invalid JSON or missing keys?",
+        "Initialize self.valid = [] and self.skipped = 0 in __init__, then decode raw in add_json inside try / except (json.JSONDecodeError, ValueError, KeyError):.",
+        "Inside a method, update self.valid.append((name, val)) on success and self.skipped += 1 in the specific except handler.");
+    private static readonly Ladder Ec4Fresh = new("ec4.fresh",
+        "What schema fields does RelayAudit.load read, and what format does summary() return?",
+        "Parse \"junction\", int(\"amps\"), and \"bypass\" inside specific excepts (no bare except:), store valid entries on self, and return sorted \"<junction>: <amps>A BYPASS/NORMAL\" lines plus \"OK=<n> REJECTED=<m>\".",
+        "Use a helper dict on self to keep valid junctions, increment self.rejected on specific parse/key/value errors, and join sorted lines in summary().");
+
+    // Targeted runtime error ladders for Case 02–04 beats.
+    private static readonly Ladder ValueErr = new("value-error",
+        "Which line tried to convert text that isn't a whole number?",
+        "ValueError means an operation like int() received text it cannot parse as a number. Check the input value or catch ValueError specifically.",
+        "Wrapping a risky conversion:\ntry:\n    n = int(raw)\nexcept ValueError:\n    n = 0");
+    private static readonly Ladder KeyErr = new("key-error",
+        "Which dictionary key was looked up when it wasn't present?",
+        "KeyError means that key does not exist in the dictionary. Use try / except KeyError or dict.get(key, default).",
+        "Safe dictionary lookup:\nstatus = info.get(\"state\", \"MISSING\")");
+    private static readonly Ladder TypeErr = new("type-error",
+        "What types are the two values on the line Python flagged?",
+        "TypeError happens when an operation mixes incompatible types—such as subtracting strings or adding str and int. Convert with int() or format with an f-string.",
+        "Convert strings before math:\nprint(int(\"9\") - int(\"4\"))");
+    private static readonly Ladder EofErr = new("eof-error",
+        "Did your loop ask for another input() after the sentinel already arrived?",
+        "EOFError means your script called input() more times than lines were supplied. Check your loop sentinel condition before reading again.",
+        "Stop reading as soon as the sentinel matches:\nline = input()\nwhile line != \"STOP\":\n    line = input()");
+
     private readonly Func<string[], string, CancellationToken, Task<FieldSelection>> select;
 
     public FieldDirector() : this(FieldReference.SelectAsync) { }
@@ -179,9 +331,46 @@ internal sealed class FieldDirector
         "season.practice" => Practice,
         "season.finale" => Finale,
         "season.complete" => Complete,
-        _ when scene.StartsWith("relay.") => new("relay", "What changes when the input flips?", "Use the Boolean value supplied by the station. Check the result for both input states.", "If storm_watch is True, not storm_watch evaluates to False. The stored storm_watch value stays True."),
+        "c2.tally" => C2Tally,
+        "c2.compare" => C2Compare,
+        "c2.gate" => C2Gate,
+        "c2.sort" => C2Sort,
+        "c2.report" => C2Report,
+        "c2.poll" => C2Poll,
+        "c2.recap" => C2Recap,
+        "c3.slips" => C3Slips,
+        "c3.filter" => C3Filter,
+        "c3.match" => C3Match,
+        "c3.scope" => C3Scope,
+        "c3.tally" => C3Tally,
+        "c3.sets" => C3Sets,
+        "c3.parse" => C3Parse,
+        "c3.recap" => C3Recap,
+        "c4.salvage" => C4Salvage,
+        "c4.keys" => C4Keys,
+        "c4.catch" => C4Catch,
+        "c4.packet" => C4Packet,
+        "c4.record" => C4Record,
+        "c4.request" => C4Request,
+        "c4.dossier" => C4Dossier,
+        "c4.recap" => C4Recap,
+        "ec2.audit" => Ec2Audit,
+        "ec2.drill" => Ec2Drill,
+        "ec2.fresh" => Ec2Fresh,
+        "ec3.correlate" => Ec3Correlate,
+        "ec3.drill" => Ec3Drill,
+        "ec3.fresh" => Ec3Fresh,
+        "ec4.diagnostic" => Ec4Diagnostic,
+        "ec4.drill" => Ec4Drill,
+        "ec4.fresh" => Ec4Fresh,
+        _ when scene.StartsWith("relay.", StringComparison.Ordinal) => new("relay", "What changes when the input flips?", "Use the Boolean value supplied by the station. Check the result for both input states.", "If storm_watch is True, not storm_watch evaluates to False. The stored storm_watch value stays True."),
         _ => Contact
     };
+
+    private static bool IsCaseLabScene(string scene) =>
+        scene.StartsWith("c2.", StringComparison.Ordinal) || scene.StartsWith("c3.", StringComparison.Ordinal) ||
+        scene.StartsWith("c4.", StringComparison.Ordinal) || scene.StartsWith("ec2.", StringComparison.Ordinal) ||
+        scene.StartsWith("ec3.", StringComparison.Ordinal) || scene.StartsWith("ec4.", StringComparison.Ordinal);
 
     private static Ladder Observe(DirectorContext c)
     {
@@ -197,6 +386,13 @@ internal sealed class FieldDirector
         }
         if (Contains(c.Error, "NameError")) return Name;
         if (Contains(c.Error, "SyntaxError") || Contains(c.Error, "IndentationError") || Contains(c.Error, "TabError")) return Syntax;
+        if (IsCaseLabScene(c.SceneKey) && c.Error.Length != 0)
+        {
+            if (Contains(c.Error, "KeyError")) return KeyErr;
+            if (Contains(c.Error, "ValueError") || Contains(c.Error, "JSONDecodeError")) return ValueErr;
+            if (Contains(c.Error, "TypeError")) return TypeErr;
+            if (Contains(c.Error, "EOFError")) return EofErr;
+        }
         if (c.Error.Length != 0) return Error;
         if (string.IsNullOrWhiteSpace(c.Output) && c.SourceCode.Split('\n').Any(line => line.TrimStart().StartsWith('#')) &&
             (Failed("words") || Failed("lines") || Failed("new"))) return Comment;
@@ -249,34 +445,78 @@ internal sealed class FieldDirector
         return ChooseAsync(c, cards, query, cards[0], token);
     }
 
+    private static bool IsOrdinaryGuidance(string question)
+    {
+        bool Is(string pattern) => Regex.IsMatch(question, pattern, RegexOptions.IgnoreCase);
+        return Is(@"^\s*(?:(?:i['’]m|i am|i)\s+)?(?:not sure(?: what to change)?|what to change|not working|don[’']t know)\s*[?!.]*\s*$")
+            || Is(@"^\s*(?:(?:i['’]m|i am) stuck[,.! ]*)?(?:what(?:['’]s| is)? next|what (?:should|do|can) i (?:do|try|change)(?: next| now)?|what does the station want|which (?:choice|option) (?:is (?:the )?right(?: one)?|should i (?:pick|choose))|i don['’]t understand what this decision is asking me|how (?:should|do|can) i compare (?:the|this) evidence)\s*[?!.]*\s*$")
+            || Is(@"^\s*(?:i['’]m|i am) stuck[.! ]*$");
+    }
+
+    private static string? MatchRubberBand(string question)
+    {
+        if (IsOrdinaryGuidance(question)) return null;
+        bool Is(string pattern) => Regex.IsMatch(question, pattern, RegexOptions.IgnoreCase);
+
+        bool pythonNot = Is(@"`not`|\bnot\s+(?:True|False|[a-z]+_[a-z0-9_]+)\b|\bnegat(?:e|ion)\b|\bflip(?:ping)?\b.*\bbool");
+        if (pythonNot && Is(@"\b(mutate|change|overwrite|reassign|store|modify)\b"))
+            return "Good connection. With storm_watch = True, not storm_watch computes False. The name storm_watch still holds True until you assign another value.";
+        if ((pythonNot || Is(@"\b(true|false)\b")) && Is(@"\b(not|false|true)\b.*\b(variables?|names?|assign|directly|itself)\b|\b(need|require|assign|declare)\b.*\bvariables?\b.*\b(not|false|true)\b"))
+            return "Yes, you can use the built-in Booleans directly. print(not True) works, as does print(not (5 > 3)). A variable like wind_clear = True lets you reuse a reading.";
+        if (Is(@"\b(if|conditions?|truthiness)\b.*\b(variables?|booleans?|false|strings?)\b|\b(variables?|booleans?|false|strings?)\b.*\b(if|conditions?|truthiness)\b|""False"".*\bFalse\b"))
+            return "That connects values to decisions. With lamp_lit = \"False\", an if condition runs because the string has characters. With lamp_lit = False, it skips that branch.";
+        if (Is(@"\b(print|variables?)\b.*\b(arithmetic|expression|add|subtract|math)\b|\b(arithmetic|expression)\b.*\bprint\b"))
+            return "Yes. print(reading + 1) computes and prints a new result while reading keeps its stored value.";
+
+        // Cases 02–04 plural-aware topic rubber banding (guarded against ordinary confusion & lesson-definition queries).
+        if (Is(@"\b(exceptions?|try\s*/?\s*except|bare\s+except)\b.*\b(catch|handle|specific|valueerror|keyerror|hides?|bugs?|bare|crash|skip|why|when)\b|\bwhy\b.*\b(bare\s+except|except:)\b"))
+            return "Wrap only the risky line in try and catch the specific exception you expect, like ValueError or KeyError. A bare except: catches typos such as NameError too, hiding real bugs behind a fallback value.";
+        if (Is(@"\b(classes?|objects?|__init__|methods?)\b.*\b(self|init|__init__|attributes?|instances?|blueprint|difference|create|store|work|use|methods?)\b|\bwhat\b.*\b(self|__init__)\b"))
+            return "A class is a blueprint and each instance is an object built from it. __init__(self, ...) sets attributes on self when the object is created, and methods accept self so they can read or format that instance's own data.";
+        if (Is(@"\b(modules?|imports?|json|os\.environ)\b.*\b(use|work|loads|parse|env(?:ironment)?|config|token|secret|key|api|status|standard\s+library)\b|\bhow\b.*\b(json\.loads|os\.environ|modules?)\b"))
+            return "import loads a standard-library module: json.loads(text) turns a JSON string into Python dicts and lists, and os.environ.get(\"KEY\", \"\") reads configuration from the environment instead of hard-coding keys in source code.";
+        if (Is(@"\b(dictionar(?:y|ies)|dicts?)\b.*\b(keys?|values?|get|missing|count|lookup|keyerror|store|use|work)\b|\b(dict\.get|\.get\(|keyerror)\b.*\b(dictionar(?:y|ies)|dicts?|missing|keys?)\b"))
+            return "A dictionary maps each key to a value, such as counts[code] = counts.get(code, 0) + 1. Direct lookup d[key] raises KeyError when a key is absent, while d.get(key, default) returns a safe fallback.";
+        if (Is(@"\bsets?\b.*\b(duplicates?|dedupe|unique|overlap|intersection|order|sort(?:ed)?|lists?|difference|compare|use|work)\b|\b(dedupe|duplicates?|intersection|unique)\b.*\bsets?\b"))
+            return "A set keeps only unique values and makes overlap checks fast with set(a) & set(b) or .intersection(). Because sets have no fixed order, wrap the result in sorted(...) before printing.";
+        if (Is(@"\btuples?\b.*\b(unpack(?:ing)?|lists?|change|immutable|pair|loops?|for|difference|use|work)\b|\bunpack(?:ing)?\b.*\btuples?\b"))
+            return "A tuple groups fixed related fields like (code, side) and cannot be mutated in place. You can unpack each field directly in a loop—for code, side in rows—so both parts have clear names.";
+        if (Is(@"\bfunctions?\b.*\b(return|print|scope|local|param(?:eter)?s?|arguments?|reuse|call|none|work|use)\b|\b(return|scope|local|param(?:eter)?s?)\b.*\bfunctions?\b"))
+            return "A function defined with def receives values through its parameters and hands a result back with return. Without return, a function returns None even if it calls print(), and variables created inside it stay local to that function.";
+        if (Is(@"\blists?\b.*\b(index(?:ing)?|slic(?:e|ing)|append|add|comprehensions?|filter|loops?|order|modify|change|first|last|work|use)\b|\b(index(?:ing)?|slic(?:e|ing)|append|comprehensions?)\b.*\blists?\b"))
+            return "Lists keep items in order: items[0] reads the first element, items[-2:] slices the last two into a new list, items.append(x) adds to the end, and [x.strip() for x in parts if x.strip()] cleans and filters in one expression.";
+        if (Is(@"\b(while|for)\b.*\bloops?\b|\bloops?\b.*\b(while|for|stop|sentinel|infinite|break|repeat|difference|when|work|use)\b|\bwhen\b.*\buse\b.*\b(while|for)\b"))
+            return "Use a for loop when you already have a collection to walk through item by item. Use a while loop when you keep reading until a condition changes or a sentinel value arrives—and make sure the loop updates that condition so it can stop.";
+        if (Is(@"\b(f-?strings?|format(?:ting)?)\b.*\b(strings?|variables?|numbers?|braces?)\b|\b(convert|cast|turn)\b.*\b(strings?|input)\b.*\b(int|integers?|numbers?)\b|\bstrings?\b.*\b(compare|comparison|==|int|integers?|split|strip)\b"))
+            return "Strings hold text, so \"12\" (str) is not equal to 12 (int). Convert digit strings with int(value) before numeric math or comparisons, use .split()/.strip() to clean text, and use f-strings like f\"Gauge {code}: {n}\" to format variables.";
+
+        return null;
+    }
+
     internal Task<DirectorReply> AskAsync(DirectorContext c, string question, CancellationToken token)
     {
         var task = TaskCard(c.SceneKey).At(2);
         var observation = Observe(c).At(2);
         bool Is(string pattern) => Regex.IsMatch(question, pattern, RegexOptions.IgnoreCase);
-        bool pythonNot = Is(@"`not`|\bnot\s+(?:True|False|[a-z]+_[a-z0-9_]+)\b|\bnegat(?:e|ion)\b|\bflip(?:ping)?\b.*\bbool");
-        string? concept = pythonNot && Is(@"\b(mutate|change|overwrite|reassign|store|modify)\b") ?
-            "Good connection. With storm_watch = True, not storm_watch computes False. The name storm_watch still holds True until you assign another value." :
-            (pythonNot || Is(@"\b(true|false)\b")) && Is(@"\b(not|false|true)\b.*\b(variable|name|assign|directly|itself)\b|\b(need|require|assign|declare)\b.*\bvariable\b.*\b(not|false|true)\b") ?
-            "Yes, you can use the built-in Booleans directly. print(not True) works, as does print(not (5 > 3)). A variable like wind_clear = True lets you reuse a reading." :
-            Is(@"\b(if|conditions?|truthiness)\b.*\b(variables?|booleans?|false|strings?)\b|\b(variables?|booleans?|false|strings?)\b.*\b(if|conditions?|truthiness)\b|""False"".*\bFalse\b") ?
-            "That connects values to decisions. With lamp_lit = \"False\", an if condition runs because the string has characters. With lamp_lit = False, it skips that branch." :
-            Is(@"\b(print|variables?)\b.*\b(arithmetic|expression|add|subtract|math)\b|\b(arithmetic|expression)\b.*\bprint\b") ?
-            "Yes. print(reading + 1) computes and prints a new result while reading keeps its stored value." : null;
+        bool guidance = IsOrdinaryGuidance(question);
+
+        string? concept = guidance ? null : MatchRubberBand(question);
         if (concept != null)
         {
             var card = new DirectorCard("concept", concept + " Back at this desk: " + task.Text);
             return ChooseAsync(c, [card], question, card, token);
         }
-        bool guidance = Is(@"^\s*(?:(?:i['’]m|i am|i)\s+)?(?:not sure(?: what to change)?|what to change|not working|don[’']t know)\s*[?!.]*\s*$") || Is(@"^\s*(?:(?:i['’]m|i am) stuck[,.! ]*)?(?:what(?:['’]s| is)? next|what (?:should|do|can) i (?:do|try|change)(?: next| now)?|what does the station want|which (?:choice|option) (?:is (?:the )?right(?: one)?|should i (?:pick|choose))|i don['’]t understand what this decision is asking me|how (?:should|do|can) i compare (?:the|this) evidence)\s*[?!.]*\s*$")
-            || Is(@"^\s*(?:i['’]m|i am) stuck[.! ]*$");
+
         bool whyQuestion = c.SceneKey is "radio.contact" or "radio.date" &&
             Is(@"\bwhy\b[^?]*(?:closed station|station[^?]*answer|station[^?]*reply)");
         var why = new DirectorCard("why", c.SceneKey == "radio.contact"
             ? "An echo is still just the buffered call. A fresh hail tests for a live reply."
             : "The receiver establishes that a voice answered. Compare the station’s current log date with the evidence you’ve inspected.");
+        IEnumerable<string> notebookPassages = FieldNotebook.LearningPassages(c.LessonLevel);
+        if (c.UnlockedSkills is { Length: > 0 })
+            notebookPassages = notebookPassages.Concat(FieldNotebook.SkillPassages(c.UnlockedSkills));
         var sources = c.UnlockedEvidence.Select((card, i) => new DirectorCard($"evidence-{i}", card))
-            .Concat(FieldNotebook.LearningPassages(c.LessonLevel)
+            .Concat(notebookPassages
                 .Where(card => !Regex.IsMatch(card, @"(?m)^(?:print\(|[a-z_]+\s*=)"))
                 .Select((card, i) => new DirectorCard($"lesson-{i}", card))).ToArray();
         var priorities = whyQuestion ? new[] { why, task, observation } : new[] { task, observation };
@@ -297,6 +537,8 @@ internal sealed class FieldDirector
         "radio.contact" or "radio.date" => Missing,
         "radio.route.operator" or "radio.route.archive" or "season.register" or "season.checker" or "season.loop"
             or "season.function" or "season.practice" or "season.finale" =>
+                "The records you’ve uncovered don’t answer that yet. Check the evidence on this desk or try your next test.",
+        _ when IsCaseLabScene(scene) =>
                 "The records you’ve uncovered don’t answer that yet. Check the evidence on this desk or try your next test.",
         _ => "The records you’ve uncovered don’t answer that yet. Review the evidence on this desk."
     };
