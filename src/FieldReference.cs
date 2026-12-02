@@ -41,14 +41,26 @@ internal static class FieldReference
         }
     }
 
+    private static bool ContainsTerm(string card, string word)
+    {
+        if (card.Contains(word, StringComparison.OrdinalIgnoreCase)) return true;
+        if (word.Length >= 5 && word.EndsWith("ies", StringComparison.Ordinal))
+            return card.Contains(word[..^3] + "y", StringComparison.OrdinalIgnoreCase);
+        if (word.Length >= 5 && word.EndsWith("es", StringComparison.Ordinal) &&
+            card.Contains(word[..^2], StringComparison.OrdinalIgnoreCase)) return true;
+        if (word.Length >= 4 && word.EndsWith('s'))
+            return card.Contains(word[..^1], StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
     internal static (string[] Cards, string Prompt) Prepare(string[] cards, string question)
     {
-        var words = System.Text.RegularExpressions.Regex.Matches(question.ToLowerInvariant(), @"[\p{L}0-9_]+|==|=")
+        var words = System.Text.RegularExpressions.Regex.Matches(question.ToLowerInvariant(), @"[\p{L}0-9_]+|==|!=|<=|>=|=")
             .Select(m => m.Value).Distinct().ToArray();
         var candidates = cards.OrderByDescending(card => words.Sum(word =>
         {
-            if (!card.Contains(word, StringComparison.OrdinalIgnoreCase)) return 0d;
-            int frequency = cards.Count(c => c.Contains(word, StringComparison.OrdinalIgnoreCase));
+            if (!ContainsTerm(card, word)) return 0d;
+            int frequency = cards.Count(c => ContainsTerm(c, word));
             return Math.Log(1 + (double)cards.Length / frequency);
         })).Take(8).ToArray();
         return (candidates, Prompt(candidates));
