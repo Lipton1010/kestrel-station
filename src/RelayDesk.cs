@@ -110,7 +110,7 @@ internal sealed class RelayDesk : Form
     }
     internal static Button Button(string text, Action? action = null)
     {
-        var b = new DeskButton { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(41, 59, 61),
+        var b = new DeskButton { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(41, 59, 61),
             ForeColor = Color.WhiteSmoke, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(4), UseMnemonic = false };
         if (action != null) b.Click += (_, _) => action();
         return b;

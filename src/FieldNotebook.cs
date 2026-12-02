@@ -82,11 +82,24 @@ public sealed class FieldNotebook : Form
     internal static string[] UnlockedSkillTitles(RadioState? state) =>
         SkillPages.Where(p => SkillUnlocked(state, p.Skill)).Select(p => p.Skill).ToArray();
 
-    private static IEnumerable<string> SplitPassages(string title, string text) =>
-        text.Split("```")
-            .SelectMany((section, i) => i % 2 == 1 ? new[] { section.Trim('\n') } :
-                section.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .Where(p => p.Length > 0).Select(p => title + "\n" + p);
+    // A code example always travels with the prose paragraph that explains it, so the tutor never quotes bare code.
+    private static IEnumerable<string> SplitPassages(string title, string text)
+    {
+        var passages = new List<string>();
+        foreach (var (section, i) in text.Split("```").Select((s, i) => (s, i)))
+        {
+            if (i % 2 == 1)
+            {
+                string code = section.Trim('\n');
+                if (code.Length == 0) continue;
+                if (passages.Count > 0) passages[^1] += "\n" + code;
+                else passages.Add(code);
+                continue;
+            }
+            passages.AddRange(section.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+        return passages.Where(p => p.Length > 0).Select(p => title + "\n" + p);
+    }
 
     private readonly Action<string> saveNotes;
     private readonly ListBox navigation = new();

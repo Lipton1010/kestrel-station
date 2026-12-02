@@ -292,30 +292,25 @@ internal sealed class CaseLab : Form
         var choices = new List<Button>();
         var next = Button(beat == spec.Corrective ? "Fresh check" : "Continue", Next);
         next.Enabled = false;
-        Button? highlighted = null;
-        void HighlightOption(Button choice)
+        // Focus is shown with a border only. Gold fill is reserved for the single primary action (Continue after a pass),
+        // so a focused or remaining option never looks recommended.
+        void FocusRing(Button choice, bool on)
         {
-            if (won || choice == highlighted) return;
-            if (highlighted != null)
-            {
-                Primary(highlighted, false);
-                if (highlighted.AccessibleDescription == "Incorrect choice") highlighted.ForeColor = Color.LightCoral;
-            }
-            highlighted = choice;
-            Primary(choice, true);
+            choice.FlatAppearance.BorderSize = on ? 2 : 1;
+            if (choice.AccessibleDescription is not ("Correct choice" or "Incorrect choice"))
+                choice.FlatAppearance.BorderColor = on ? Color.WhiteSmoke : Color.FromArgb(90, 110, 110);
         }
         foreach (var option in beat.Choices)
         {
             var choice = Button(option.Text);
             choices.Add(choice);
             work.Controls.Add(choice);
-            if (highlighted == null) HighlightOption(choice);
-            choice.Enter += (_, _) => HighlightOption(choice);
+            FocusRing(choice, false);
+            choice.Enter += (_, _) => FocusRing(choice, true);
+            choice.Leave += (_, _) => FocusRing(choice, false);
             choice.Click += (_, _) =>
             {
                 if (won) return;
-                if (highlighted != null) Primary(highlighted, false);
-                highlighted = null;
                 why.Text = option.Why;
                 choice.Text = (option.Correct ? "✓ " : "✗ ") + option.Text;
                 choice.AccessibleDescription = option.Correct ? "Correct choice" : "Incorrect choice";
@@ -330,9 +325,8 @@ internal sealed class CaseLab : Form
                 }
                 else
                 {
-                    RecordFailure(GradeOutcomeKind.RequirementNotMet);
-                    var alternative = choices.FirstOrDefault(b => b != choice && b.AccessibleDescription != "Incorrect choice");
-                    if (alternative != null) HighlightOption(alternative);
+                    if (RecordFailure(GradeOutcomeKind.RequirementNotMet))
+                        _ = tutor.ShowFirstFailureAsync("Trace the example one line at a time and say what type each value has before you choose again.");
                     workPane.ScrollControlIntoView(why);
                 }
             };
@@ -377,6 +371,16 @@ internal sealed class CaseLab : Form
             ScrollBars = ScrollBars.Both, BackColor = BackColor, ForeColor = ForeColor, AccessibleName = "Python draft",
             Text = state.CaseLabDrafts.GetValueOrDefault(beat.Id, Starter(spec, beat, state.DifficultyMode)).ReplaceLineEndings(Environment.NewLine) };
         editor = draft;
+        // Code pasted with bare LF line endings would render as one line in a WinForms TextBox; normalize it in place.
+        draft.TextChanged += (_, _) =>
+        {
+            string text = draft.Text;
+            if (!text.Contains('\n') || text.ReplaceLineEndings("\r\n") == text) return;
+            int caret = Math.Min(draft.SelectionStart, text.Length);
+            int bareFeeds = Enumerable.Range(0, caret).Count(i => text[i] == '\n' && (i == 0 || text[i - 1] != '\r'));
+            draft.Text = text.ReplaceLineEndings("\r\n");
+            draft.SelectionStart = Math.Min(draft.TextLength, caret + bareFeeds);
+        };
         FieldTheme.UseDarkScrollBar(draft);
         work.Controls.Add(draft);
         var run = Button("Run & Check");
