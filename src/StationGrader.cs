@@ -50,6 +50,10 @@ internal sealed record GradeOutcome(GradeOutcomeKind Kind, string PlainEnglishNu
     string ErrorType = "", string ErrorMessage = "", int? LearnerLine = null, string Traceback = "",
     string ActualOutput = "", string ExpectedSummary = "", string UnmetRequirement = "")
 {
+    internal int OutputMatches { get; init; }
+    internal bool RequirementMissed { get; init; }
+    internal string StatedRequirement { get; init; } = "";
+    internal string ReadInputCoaching { get; init; } = "";
     internal int? ExitCode => Kind switch { GradeOutcomeKind.PythonError => 1, GradeOutcomeKind.CheckerFailure => null, _ => 0 };
 }
 
@@ -74,9 +78,17 @@ internal static class StationGrader
         }
         if (grade.PlainEnglishNudge.StartsWith("The output text matched", StringComparison.Ordinal))
             return ("✗ Output text matched — stated requirement not met", grade.PlainEnglishNudge);
-        int start = grade.PlainEnglishNudge.LastIndexOf("Read ", StringComparison.Ordinal);
-        return ($"✗ Check: {grade.Readings.Count(r => r.Passed)} of {grade.Readings.Count} states matched",
-            start < 0 ? grade.PlainEnglishNudge : grade.PlainEnglishNudge[start..]);
+
+        // Relay's named input guidance keeps its existing full-check verdict.
+        bool hasInputCoaching = grade.ReadInputCoaching.Length > 0;
+        string verdict = grade.RequirementMissed && grade.OutputMatches > 0 && !hasInputCoaching
+            ? $"✗ Check: output matched on {grade.OutputMatches} of {grade.Readings.Count} states"
+            : $"✗ Check: {grade.Readings.Count(r => r.Passed)} of {grade.Readings.Count} states matched";
+        string nextStep = hasInputCoaching ? grade.ReadInputCoaching :
+            "Find the first output marked '<- differs' or a CHECK row with different values. Compare it with the task rule, change one condition, and run again.";
+        if (grade.RequirementMissed && grade.StatedRequirement.Length > 0)
+            nextStep += " The graded requirement also applies: " + grade.StatedRequirement;
+        return (verdict, nextStep);
     }
     /// <summary>ASCII table with one row per case. Output lines are joined with " / ".
     /// A null grade shows "Awaiting test". Non-ASCII characters are shown as escape sequences.</summary>
@@ -513,19 +525,23 @@ send_receipt(receipt)
             {
                 ActualType = matches && !type ? actualType ?? "" : ""
             });
+            techniqueMissed |= !technique;
+            typeMissed |= !type;
             if (!matches)
             {
                 outputProblems.Add($"Under {test.Label}, expected {test.Expected}; received {(actual.Length == 0 ? "nothing (no output)" : actual)}.");
                 continue;
             }
-            techniqueMissed |= !technique;
-            typeMissed |= !type;
             if (!type && wrongType.Length == 0) wrongType = actualType ?? "";
         }
         if (error != null) return error;
         string problem = string.Join(" ", outputProblems);
+        string readInputCoaching = "";
         if (outputProblems.Count > 0 && contract.Cases.Length > 1 && contract.RequireVariableName.Length > 0)
-            problem += $" Read {contract.RequireVariableName} each time so the result changes with the station input.";
+        {
+            readInputCoaching = $"Read {contract.RequireVariableName} each time so the result changes with the station input.";
+            problem += " " + readInputCoaching;
+        }
         if (problem.Length == 0 && (techniqueMissed || typeMissed))
         {
             var requirement = new List<string> { "The output text matched." };
@@ -540,6 +556,12 @@ send_receipt(receipt)
         }
         return new(problem.Length == 0 ? GradeOutcomeKind.Passed : GradeOutcomeKind.RequirementNotMet,
             problem.Length == 0 ? "Correct" : problem, readings, ActualOutput: string.Join("\n", readings.Select(r => r.Actual)),
-            ExpectedSummary: expected, UnmetRequirement: problem);
+            ExpectedSummary: expected, UnmetRequirement: problem)
+        {
+            OutputMatches = readings.Count - outputProblems.Count,
+            RequirementMissed = techniqueMissed || typeMissed,
+            StatedRequirement = contract.StatedRequirement,
+            ReadInputCoaching = readInputCoaching
+        };
     }
 }
